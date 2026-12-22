@@ -1,0 +1,40 @@
+import importlib.util
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("guard", ROOT / "scripts/check_public.py")
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+
+
+class DistributionTests(unittest.TestCase):
+    def test_public_guard_rejects_private_renamed_and_binary_files(self):
+        marker = b"PRIVATE_DEVELOPMENT_" + b"DOCUMENT"
+        cases = [(".development/vision.md", b"private", "100644"), ("docs/renamed.md", marker, "100644"),
+                 ("docs/data.sqlite3-wal", b"data", "100644"), ("docs/alias.md", b"target", "120000"),
+                 ("docs/data.txt", b"SQLite format 3", "100644"), ("docs/binary.txt", b"\0", "100644"),
+                 ("docs/../outside.py", b"text", "100644"), ("docs/binary.txt", b"\xff", "100644")]
+        for name, data, mode in cases:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                guard.validate(name, data, mode)
+        guard.validate("docs/USER_GUIDE.md", b"public user documentation")
+
+    def test_independent_source_install_update_remove_preserves_data(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); installed = root / "installation"; data = root / "personal-data"
+            def copy_source():
+                shutil.copytree(ROOT / "leonida_garage", installed / "leonida_garage", ignore=shutil.ignore_patterns("__pycache__"))
+            def launch(*args):
+                return subprocess.run([sys.executable, "-m", "leonida_garage", "--data-dir", str(data), *args],
+                                      cwd=installed, capture_output=True, text=True, timeout=10, check=True)
+            copy_source(); launch("init")
+            original = (data / "garage.sqlite3").read_bytes()
+            shutil.rmtree(installed); copy_source(); launch("status")
+            self.assertEqual((data / "garage.sqlite3").read_bytes(), original)
+            shutil.rmtree(installed)
+            self.assertTrue((data / "garage.sqlite3").is_file())

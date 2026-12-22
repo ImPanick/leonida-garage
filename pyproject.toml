@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leonida-garage"
+version = "0.1.0"
+description = "Independent offline vehicle collection and loadout manager"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+readme = "README.md"
+dependencies = []
+
+[project.scripts]
+leonida-garage = "leonida_garage.__main__:main"
+
+[tool.setuptools]
+packages = ["leonida_garage"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+leonida_garage = ["static/*.html", "static/*.js", "static/*.css"]

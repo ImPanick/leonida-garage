@@ -17,12 +17,18 @@ def validate(name: str, data: bytes, mode: str = "100644") -> None:
         raise ValueError(f"Not a public source path: {name}")
     if any(part.startswith((".development", ".env", "__pycache__")) for part in path.parts):
         raise ValueError(f"Private/generated path: {name}")
-    if path.suffix.lower() in {".db", ".sqlite", ".sqlite3", ".zip", ".pyc", ".log"}:
+    if path.suffix.lower() in {".db", ".sqlite", ".sqlite3", ".zip", ".pyc", ".log"} or ".sqlite" in path.name.lower():
         raise ValueError(f"Data/archive file: {name}")
     if mode not in {"100644", "100755"}:
         raise ValueError(f"Symlink or unsupported file mode: {name}")
     if PRIVATE_MARKER in data or data.startswith(b"SQLite format 3"):
         raise ValueError(f"Private document or database contents: {name}")
+    try:
+        data.decode("utf-8")
+    except UnicodeError:
+        raise ValueError(f"Non-text file in public source: {name}") from None
+    if b"\0" in data:
+        raise ValueError(f"Binary contents in public source: {name}")
 
 
 def staged_files():
