@@ -1,0 +1,7 @@
+.development/** export-ignore
+.garage-data/** export-ignore
+dist/** export-ignore
+*.sqlite* export-ignore
+*.db export-ignore
+*.zip export-ignore
+.env* export-ignore

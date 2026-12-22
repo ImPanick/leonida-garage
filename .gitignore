@@ -1,0 +1,16 @@
+.development/
+.garage-data/
+dist/
+build/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.venv/
+*.sqlite*
+*.db
+*.zip
+.env*
+.DS_Store
+*.log
+coverage.xml
+.coverage
