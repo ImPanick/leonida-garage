@@ -77,15 +77,20 @@ def validate_content(conn, allow_legacy=False):
     if version == 2:
         history("resource_events", "resource_id", resources, lambda identifier, raw: m.resource_snapshot(kinds[identifier], raw))
     for key, raw in conn.execute("SELECT receipt_key,result FROM receipts"):
-        receipt = m.strict_json(raw)
-        if not isinstance(receipt, dict) or receipt.get("receipt") != key or not re.fullmatch("[a-f0-9]{64}", key): m.fail("Invalid review/import receipt")
-        if type(receipt.get("replayed")) is not bool: m.fail("Invalid receipt replay flag")
-        if receipt.get("type") == "change":
-            m.snapshot(receipt.get("vehicle"))
-            if type(receipt.get("changed")) is not bool: m.fail("Invalid change receipt")
-        else:
-            if not {"file_digest", "added", "updated", "skipped"} <= set(receipt): m.fail("Invalid import receipt")
-            if not isinstance(receipt["file_digest"], str) or not re.fullmatch("[a-f0-9]{64}", receipt["file_digest"]): m.fail("Invalid receipt document digest")
-            for field in ("added", "updated", "skipped", "resources_added", "resources_updated"):
-                if field in receipt: m.integer(receipt[field], "receipt count", 0)
+        validate_receipt(raw, key)
     return {"schema_version": version, "vehicles": len(vehicles), "resources": len(resources), "integrity": ["ok"]}
+
+
+def validate_receipt(raw, key):
+    receipt = m.strict_json(raw)
+    if not isinstance(receipt, dict) or receipt.get("receipt") != key or not re.fullmatch("[a-f0-9]{64}", key): m.fail("Invalid review/import receipt")
+    if type(receipt.get("replayed")) is not bool: m.fail("Invalid receipt replay flag")
+    if receipt.get("type") == "change":
+        m.snapshot(receipt.get("vehicle"))
+        if type(receipt.get("changed")) is not bool: m.fail("Invalid change receipt")
+    else:
+        if not {"file_digest", "added", "updated", "skipped"} <= set(receipt): m.fail("Invalid import receipt")
+        if not isinstance(receipt["file_digest"], str) or not re.fullmatch("[a-f0-9]{64}", receipt["file_digest"]): m.fail("Invalid receipt document digest")
+        for field in ("added", "updated", "skipped", "resources_added", "resources_updated"):
+            if field in receipt: m.integer(receipt[field], "receipt count", 0)
+    return receipt

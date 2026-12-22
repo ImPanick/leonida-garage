@@ -59,7 +59,7 @@ python3 -m leonida_garage restore --input TRUSTED_BACKUP --into NEW_EMPTY_FOLDER
 python3 -m leonida_garage --data-dir NEW_EMPTY_FOLDER status
 ```
 
-Doctor reads a consistent snapshot and checks schema/application identity, physical integrity, references/indexes, current records, revision chains and receipt structure. Restore validates the source before copying it into a new/empty folder, never overwrites an existing database, and leaves the source intact. A schema 1 recovery needs explicit migration before 0.2 can open it. Inspect the recovered collection before retiring the original folder.
+Startup and doctor validate schema/application identity, physical integrity, references/indexes, current records, revision chains and receipt structure. Doctor reads a consistent snapshot without starting the server. A corrupt primary database is refused before editing; cached receipts are checked again before reuse. Restore validates the source before copying it into a new/empty folder, never overwrites an existing database, and leaves the source intact. A schema 1 recovery needs explicit migration before 0.2 can open it. Inspect the recovered collection before retiring the original folder.
 
 If corruption or write failure occurs, stop the server, keep the original database **and** any WAL/SHM files, and check storage/permissions. Do not delete sidecars or copy a live database alone. Restore a trusted SQLite backup to recover exact history. If only a JSON export remains, preview/import it into a fresh directory; its records return, but omitted local history/receipts do not. An existing empty, malformed or unknown-version database is refused without reset.
 

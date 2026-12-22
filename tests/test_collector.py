@@ -329,3 +329,19 @@ class MigrationTests(unittest.TestCase):
             conn.execute("UPDATE receipts SET result=? WHERE receipt_key=?", (json.dumps(result), key))
         with self.assertRaises(m.GarageError): Store.restore(backup, self.root / "bad-receipt")
         self.assertEqual(store.list()["vehicles"], [record])
+
+    def test_primary_logical_corruption_refuses_startup_and_cached_replay(self):
+        store = Store(self.root / "data")
+        record = store.create(vehicle())
+        document = store.export(); plan = transfers.preview(store, document)
+        transfers.apply(store, document, plan["token"], plan["decisions"])
+        backup = store.backup()["path"]
+        with sqlite3.connect(store.path) as conn: conn.execute("UPDATE receipts SET result='[]'")
+        before = store.path.read_bytes()
+        with self.assertRaises(m.GarageError): Store(store.directory)
+        with self.assertRaises(m.GarageError): transfers.apply(store, document, plan["token"], plan["decisions"])
+        self.assertEqual(store.path.read_bytes(), before)
+        recovered = self.root / "healthy"; Store.restore(backup, recovered)
+        self.assertEqual(Store(recovered).list()["vehicles"], [record])
+        with sqlite3.connect(store.path) as conn: conn.execute("UPDATE events SET context='broken'")
+        with self.assertRaises(m.GarageError): Store(store.directory)

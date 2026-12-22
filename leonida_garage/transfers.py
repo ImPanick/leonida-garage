@@ -1,7 +1,7 @@
 """Review complete resource/vehicle imports; commit chosen changes atomically."""
-import json
 from . import model as m
 from .collector import CandidateIndex
+from .schema import validate_receipt
 from .store import Store
 
 
@@ -104,7 +104,7 @@ def apply(store, raw_document, token, decisions):
     with store.write() as conn:
         receipt = conn.execute("SELECT result FROM receipts WHERE receipt_key=?", (key,)).fetchone()
         if receipt:
-            previous = json.loads(receipt[0])
+            previous = validate_receipt(receipt[0], key)
             if previous.get("file_digest") != digest(document): raise m.GarageError("File differs from reviewed import", "stale_preview", 409)
             return {**previous, "replayed": True}
         plan = plan_for(conn, document)

@@ -56,7 +56,7 @@ class Store:
             raise m.GarageError("Database must not be a symlink")
         existed = self.path.exists()
         with self.connection() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("BEGIN" if existed else "BEGIN IMMEDIATE")
             try:
                 tables = conn.execute("SELECT name FROM sqlite_master").fetchall()
                 if not tables and conn.execute("PRAGMA application_id").fetchone()[0] == 0:
@@ -69,6 +69,7 @@ class Store:
                     conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 validate_schema(conn)
                 self.metadata(conn)
+                validate_content(conn)
                 conn.commit()
                 conn.execute("PRAGMA journal_mode=WAL")
             except BaseException:

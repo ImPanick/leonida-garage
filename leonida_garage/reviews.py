@@ -1,7 +1,7 @@
 """Preview/apply local edits and history undo, with stale checks and retry receipts."""
-import json
 from . import model as m
 from .store import Store
+from .schema import validate_receipt
 
 
 def plan_for(conn, identifier, payload=None, expected_revision=None, action="edit", source_sequence=None):
@@ -38,7 +38,7 @@ def apply(store, value):
     receipt_key = m.fingerprint({"type": "change", "token": token, "request": request})
     with store.write() as conn:
         row = conn.execute("SELECT result FROM receipts WHERE receipt_key=?", (receipt_key,)).fetchone()
-        if row: return {**json.loads(row[0]), "replayed": True}
+        if row: return {**validate_receipt(row[0], receipt_key), "replayed": True}
         plan = plan_for(conn, **{"identifier": value["id"], "payload": value["data"], "expected_revision": value["expected_revision"],
                                 "action": value["action"], "source_sequence": value["source_sequence"]})
         if plan["token"] != token or plan["data"] != m.data(value["data"], complete=True):
