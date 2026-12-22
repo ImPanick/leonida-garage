@@ -3,9 +3,11 @@
 import argparse
 from pathlib import Path
 import subprocess
+import tomllib
 import zipfile
 
 from check_public import ROOT, staged_files
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
 def build(output):
@@ -20,7 +22,7 @@ def build(output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("xb") as handle, zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data, mode in sorted(entries):
-            info = zipfile.ZipInfo("leonida-garage-0.1.0/" + name, date_time=(2026, 1, 1, 0, 0, 0))
+            info = zipfile.ZipInfo(f"leonida-garage-{VERSION}/" + name, date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (int(mode, 8) << 16)
             info.create_system = 3
@@ -30,7 +32,7 @@ def build(output):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--output", default="dist/leonida-garage-0.1.0-source.zip")
+    args.add_argument("--output", default=f"dist/leonida-garage-{VERSION}-source.zip")
     try:
         build(args.parse_args().output)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:

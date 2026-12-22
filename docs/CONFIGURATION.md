@@ -1,22 +1,24 @@
-# Configuration
+# Configuration and supported limits
 
 | Setting | Default | Behavior |
 |---|---|---|
-| `--data-dir PATH` | `LEONIDA_GARAGE_DATA`, otherwise `~/.local/share/leonida-garage` | Global argument before the subcommand; one collection per directory |
-| `LEONIDA_GARAGE_DATA` | Unset | Environment alternative to `--data-dir`; command-line value wins |
-| `serve --port N` | 8765 | Bind `127.0.0.1` only; 0 selects an available port |
-| Session token | Random per server start | Printed in startup URL; API requests require Bearer authentication |
-
-There are no remote endpoints, automatic updates, analytics, native capabilities or game-path settings. UI preferences are per-session; catalog content is in SQLite. New data directories and files use private permissions where the platform supports them. Existing parent directory permissions and disk protection are controlled by the user/OS.
+| `--data-dir PATH` | `LEONIDA_GARAGE_DATA`, otherwise `~/.local/share/leonida-garage` | Global argument before the subcommand; one independent collection per folder |
+| `LEONIDA_GARAGE_DATA` | Unset | Environment alternative; explicit command-line value wins |
+| `serve --port N` | 8765 | Binds `127.0.0.1` only; 0 selects a free port |
+| Session token | Random each server start | Printed in startup URL; required as API Bearer authentication |
 
 ```sh
 python3 -m leonida_garage --help
-python3 -m leonida_garage --data-dir /path/to/my-garage status
-python3 -m leonida_garage --data-dir /path/to/my-garage serve --port 8766
+python3 -m leonida_garage --data-dir GARAGE status
+python3 -m leonida_garage --data-dir GARAGE serve --port 8766
 ```
 
-The foundation supports 2,000 records and at most 2 MiB of compact vehicle snapshot data per collection, whichever is reached first. Individual requests/import files are limited to 4 MiB; CLI review-plan reads permit 16 MiB because plans include both versions of conflicts. Exports use compact UTF-8 JSON to stay round-trippable. Each vehicle supports 20 tags, 20 loadouts, 40 fields per settings object, and 10 scoped external references. Notes allow 20,000 characters per vehicle. Validation failures leave the last committed data unchanged.
+There are no remote endpoints, analytics, automatic updates, native capabilities, game-path settings or global input hooks. Data is unencrypted local SQLite; use an appropriate OS account/storage policy. New files/folders get private permissions where supported. Existing parent-folder permissions remain under user control. UI session storage holds only the ephemeral session token; collection records live in the chosen data directory.
 
-Duplicate review shows up to five possible-match examples per incoming vehicle to bound preview size. These are advisory examples; all UUID and scoped external-identity checks remain complete. Search the collection to inspect additional lookalikes before choosing to add a distinct car.
+Schema/JSON version 2 supports at most **2,000 vehicles, 100 garages and 500 catalog models**, with a combined **3 MiB compact snapshot-data** limit. Each garage has 1–500 numbered slots. A model supports 50 named variants. A vehicle supports 20 tags, 20 loadouts, 40 text fields per settings object, 10 scoped external references and 20,000 note characters. Resource notes allow 10,000 characters. Strings normalize to NFC and trim outer whitespace. Commas delimit tags and cannot occur inside tag names.
 
-Every loadout setting is text. Names/identifiers absent from this ledger's supported schema are rejected; unknown user-supplied model and equipment descriptions remain ordinary text. No text is executed. No automatic conversion to native identifiers exists.
+Import/request bodies are capped at 4 MiB. CLI review-plan files permit 32 MiB because they include incoming records and diffs. Compact exports remain round-trippable within the input limit. Duplicate review shows at most five advisory match examples per incoming vehicle; UUID and scoped external-identity checks are complete. Search the collection for more lookalikes before adding a distinct car.
+
+The UI displays 40 vehicles per page. The query API permits page sizes 1–100. Garage/model management shows up to 20 matching cards; refine its search to reach additional records. History defaults to 100 events, accepts up to 1,000, and targets a 2 MiB raw-text budget per page while always permitting one complete event. Use the returned last sequence as a `before` cursor for stable older pages. Full history stays in SQLite backups. Long-lived history and backup storage are not automatically pruned.
+
+All settings are text definitions. Unknown schema fields, invalid references, nonfinite JSON numbers, duplicate JSON keys and unsupported versions fail validation. No text is executed or converted to native identifiers.

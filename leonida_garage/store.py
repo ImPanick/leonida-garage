@@ -10,15 +10,9 @@ import tempfile
 
 from . import model as m
 
-APPLICATION_ID = 0x4C474152
-SCHEMA_VERSION = 1
-SCHEMA = {
-    "meta": "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-    "vehicles": "CREATE TABLE vehicles (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, snapshot TEXT NOT NULL)",
-    "external_refs": "CREATE TABLE external_refs (namespace TEXT NOT NULL, profile TEXT NOT NULL, save_slot TEXT NOT NULL, external_key TEXT NOT NULL, vehicle_id TEXT NOT NULL REFERENCES vehicles(id), PRIMARY KEY(namespace, profile, save_slot, external_key))",
-    "events": "CREATE TABLE events (seq INTEGER PRIMARY KEY AUTOINCREMENT, vehicle_id TEXT NOT NULL REFERENCES vehicles(id), action TEXT NOT NULL, at TEXT NOT NULL, context TEXT NOT NULL, before_snapshot TEXT, after_snapshot TEXT NOT NULL)",
-    "receipts": "CREATE TABLE receipts (receipt_key TEXT PRIMARY KEY, at TEXT NOT NULL, result TEXT NOT NULL)",
-}
+from .schema import APPLICATION_ID, SCHEMA_VERSION, SCHEMA, validate_schema, validate_content
+from .collector import validate_collection
+HISTORY_BUDGET = 2 * 1024 * 1024
 
 
 def sync_directory(directory):
@@ -29,17 +23,6 @@ def sync_directory(directory):
         finally:
             os.close(descriptor)
 
-
-def validate_schema(conn):
-    conn.execute("PRAGMA trusted_schema=OFF")
-    if conn.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
-        raise m.GarageError("Not a Leonida Garage database", "database_format")
-    if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
-        raise m.GarageError("Unsupported database schema; keep the original and use a matching app version", "database_version")
-    actual = dict(conn.execute("SELECT name, sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'"))
-    normalize = lambda val: " ".join(val.split()) if val else ""
-    if {key: normalize(val) for key, val in actual.items()} != {key: normalize(val) for key, val in SCHEMA.items()}:
-        raise m.GarageError("Database schema differs from the supported schema", "database_format")
 
 
 def candidates(payload, records, exclude=None, limit=5):
@@ -71,11 +54,14 @@ class Store:
         self.path = self.directory / "garage.sqlite3"
         if self.path.is_symlink():
             raise m.GarageError("Database must not be a symlink")
+        existed = self.path.exists()
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 tables = conn.execute("SELECT name FROM sqlite_master").fetchall()
                 if not tables and conn.execute("PRAGMA application_id").fetchone()[0] == 0:
+                    if existed:
+                        raise m.GarageError("Existing empty/uninitialized database was not reset; restore a backup into a fresh folder", "corrupt_data", 503)
                     for sql in SCHEMA.values():
                         conn.execute(sql)
                     conn.executemany("INSERT INTO meta VALUES (?,?)", [("collection_id", m.new_id()), ("generation", "0")])
@@ -93,18 +79,19 @@ class Store:
 
     @contextmanager
     def connection(self):
-        conn = sqlite3.connect(self.path, timeout=3, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA synchronous=FULL")
-        conn.execute("PRAGMA trusted_schema=OFF")
+        conn = None
         try:
+            conn = sqlite3.connect(self.path, timeout=3, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("PRAGMA trusted_schema=OFF")
             yield conn
         except sqlite3.OperationalError as exc:
             raise m.GarageError("Storage operation failed; keep the database and check disk space, permissions or another writer",
                                 "storage_error", 503) from exc
         finally:
-            conn.close()
+            if conn is not None: conn.close()
 
     @contextmanager
     def write(self):
@@ -130,27 +117,42 @@ class Store:
 
     @staticmethod
     def records(conn):
-        return [json.loads(row[0]) for row in conn.execute("SELECT snapshot FROM vehicles ORDER BY id")]
+        try:
+            return [m.snapshot(m.strict_json(row[0])) for row in conn.execute("SELECT snapshot FROM vehicles ORDER BY id")]
+        except m.GarageError as exc:
+            raise m.GarageError("Stored vehicle data is invalid; use doctor and restore a trusted backup", "corrupt_data", 503) from exc
 
     @staticmethod
     def get_record(conn, identifier):
         row = conn.execute("SELECT snapshot FROM vehicles WHERE id=?", (m.uid(identifier),)).fetchone()
         if row is None:
             raise m.GarageError("Vehicle not found", "not_found", 404)
-        return json.loads(row[0])
+        return m.snapshot(m.strict_json(row[0]))
+
+    @staticmethod
+    def resources(conn, kind):
+        if not isinstance(kind, str) or kind not in m.RESOURCE_LIMITS: m.fail("Unknown resource kind")
+        return [m.resource_snapshot(kind, m.strict_json(row[0])) for row in conn.execute("SELECT snapshot FROM resources WHERE kind=? ORDER BY id", (kind,))]
+
+    @staticmethod
+    def get_resource(conn, kind, identifier):
+        if not isinstance(kind, str) or kind not in m.RESOURCE_LIMITS: m.fail("Unknown resource kind")
+        row = conn.execute("SELECT snapshot FROM resources WHERE kind=? AND id=?", (kind, m.uid(identifier))).fetchone()
+        if row is None: raise m.GarageError("Garage/catalog record not found", "not_found", 404)
+        return m.resource_snapshot(kind, m.strict_json(row[0]))
 
     def list(self):
         with self.connection() as conn:
             conn.execute("BEGIN")
-            return {**self.metadata(conn), "vehicles": self.records(conn), "ownership_basis": "manual catalog claim"}
+            return {**self.metadata(conn), "vehicles": self.records(conn), "garages": self.resources(conn, "garage"),
+                    "catalog": self.resources(conn, "catalog"), "ownership_basis": "manual catalog claim"}
 
     def status(self):
         with self.connection() as conn:
             conn.execute("BEGIN")
-            integrity = [row[0] for row in conn.execute("PRAGMA integrity_check")]
+            health = validate_content(conn)
             return {**self.metadata(conn), "path": str(self.path), "schema_version": SCHEMA_VERSION,
-                    "vehicles": conn.execute("SELECT count(*) FROM vehicles").fetchone()[0],
-                    "integrity": integrity, "native_support": False}
+                    **health, "native_support": False}
 
     @staticmethod
     def bump(conn):
@@ -170,13 +172,14 @@ class Store:
                 seen[key] = record["id"]
 
     @staticmethod
-    def assert_capacity(conn, records):
-        final = {record["id"]: record for record in Store.records(conn)}
+    def assert_capacity(conn, records, resources=()):
+        current = Store.records(conn)
+        final = {record["id"]: record for record in current}
         final.update({record["id"]: record for record in records})
-        if len(final) > m.MAX_VEHICLES:
-            m.fail(f"Collection limit is {m.MAX_VEHICLES} vehicles")
-        if len(m.canonical(list(final.values())).encode("utf-8")) > m.MAX_COLLECTION_BYTES:
-            m.fail("Collection exceeds the 2 MiB compact vehicle-data limit; reduce notes/settings or use another data directory")
+        grouped = {kind: {r["id"]: r for r in Store.resources(conn, kind)} for kind in m.RESOURCE_LIMITS}
+        for kind, record in resources: grouped[kind][record["id"]] = record
+        validate_collection(list(final.values()), list(grouped["garage"].values()), list(grouped["catalog"].values()),
+                            before={r["id"]: r for r in current})
 
     @staticmethod
     def put(conn, before, after, action, context):
@@ -233,94 +236,94 @@ class Store:
             self.bump(conn)
             return record
 
-    def history(self, identifier):
+    @staticmethod
+    def put_resource(conn, kind, before, after, action, context):
+        conn.execute("INSERT INTO resources VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, snapshot=excluded.snapshot",
+                     (after["id"], kind, after["revision"], m.canonical(after)))
+        conn.execute("INSERT INTO resource_events(resource_id,action,at,context,before_snapshot,after_snapshot) VALUES (?,?,?,?,?,?)",
+                     (after["id"], action, m.now(), m.canonical(context), m.canonical(before) if before else None, m.canonical(after)))
+
+    def create_resource(self, kind, payload):
+        payload = m.resource_data(kind, payload)
+        with self.write() as conn:
+            identifier, at = m.new_id(), m.now()
+            record = {"id": identifier, "revision": 1, "created_at": at, "updated_at": at,
+                      "origin": {"kind": "manual", "collection_id": self.metadata(conn)["collection_id"], "record_id": identifier}, "data": payload}
+            self.assert_capacity(conn, [], [(kind, record)])
+            self.put_resource(conn, kind, None, record, "create", {"kind": "manual"})
+            self.bump(conn)
+            return record
+
+    def update_resource(self, kind, identifier, payload, expected_revision):
+        payload = m.resource_data(kind, payload, complete=True)
+        m.integer(expected_revision, "expected_revision")
+        with self.write() as conn:
+            before = self.get_resource(conn, kind, identifier)
+            if before["revision"] != expected_revision:
+                raise m.GarageError("Garage/catalog record changed; reload before saving", "stale_revision", 409)
+            if before["data"] == payload: return before
+            after = {**before, "revision": before["revision"] + 1, "updated_at": m.now(), "data": payload}
+            self.assert_capacity(conn, [], [(kind, after)])
+            self.put_resource(conn, kind, before, after, "edit", {"kind": "manual"})
+            self.bump(conn)
+            return after
+
+    def history(self, identifier, limit=100, offset=0, kind="vehicle", before_sequence=None):
+        m.integer(limit, "history limit", 1, 1000); m.integer(offset, "history offset", 0)
+        if before_sequence is not None: m.integer(before_sequence, "history cursor")
         with self.connection() as conn:
-            self.get_record(conn, identifier)
-            return [{"sequence": row["seq"], "action": row["action"], "at": row["at"],
-                     "context": json.loads(row["context"]),
-                     "before": json.loads(row["before_snapshot"]) if row["before_snapshot"] else None,
-                     "after": json.loads(row["after_snapshot"])}
-                    for row in conn.execute("SELECT * FROM events WHERE vehicle_id=? ORDER BY seq DESC", (identifier,))]
+            if kind == "vehicle":
+                self.get_record(conn, identifier)
+                table, column = "events", "vehicle_id"
+            else:
+                self.get_resource(conn, kind, identifier)
+                table, column = "resource_events", "resource_id"
+            result, used = [], 0
+            parser = m.snapshot if kind == "vehicle" else lambda value: m.resource_snapshot(kind, value)
+            for row in conn.execute(f"SELECT * FROM {table} WHERE {column}=? AND seq<? ORDER BY seq DESC LIMIT ? OFFSET ?", (identifier, before_sequence or 2**63-1, limit, offset)):
+                size = sum(len((row[key] or "").encode()) for key in ("context", "before_snapshot", "after_snapshot"))
+                if result and used + size > HISTORY_BUDGET: break
+                result.append({"sequence": row["seq"], "action": row["action"], "at": row["at"], "context": m.strict_json(row["context"]),
+                               "before": parser(m.strict_json(row["before_snapshot"])) if row["before_snapshot"] else None,
+                               "after": parser(m.strict_json(row["after_snapshot"]))})
+                used += size
+            return result
 
     def export(self):
         value = self.list()
-        return {"format": "leonida-garage", "version": 1, "collection_id": value["collection_id"],
-                "exported_at": m.now(), "vehicles": value["vehicles"]}
+        return {"format": "leonida-garage", "version": 2, "collection_id": value["collection_id"],
+                "exported_at": m.now(), "vehicles": value["vehicles"], "garages": value["garages"], "catalog": value["catalog"]}
 
     def backup(self):
-        target_dir = self.directory / "backups"
-        target_dir.mkdir(mode=0o700, exist_ok=True)
-        if target_dir.is_symlink():
-            m.fail("Backup directory must not be a symlink")
-        target = target_dir / ("garage-" + m.now().replace(":", "-") + "-" + m.new_id()[:8] + ".sqlite3")
-        fd, temp = tempfile.mkstemp(prefix=".backup-", dir=target_dir)
-        os.close(fd)
+        with self.connection() as source:
+            return backup_connection(source, self.directory)
+
+    @staticmethod
+    def inspect_file(path):
+        source_path = Path(path).expanduser().absolute()
+        if source_path.is_symlink() or not source_path.is_file():
+            m.fail("Choose a regular Garage database or backup")
+        source = sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True)
         try:
-            with self.connection() as source, sqlite3.connect(temp) as destination:
-                source.backup(destination)
-                validate_schema(destination)
-                if destination.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise m.GarageError("Backup integrity check failed", "backup_failed", 503)
-            with open(temp, "rb") as handle:
-                os.fsync(handle.fileno())
-            os.replace(temp, target)
-            sync_directory(target_dir)
-            return {"path": str(target), "integrity": "ok", "restore": "Restore into a new empty directory; keep the original"}
+            source.execute("BEGIN")
+            return {**validate_content(source, allow_legacy=True), "path": str(source_path), "read_only": True}
+        except (sqlite3.DatabaseError, ValueError, KeyError, TypeError) as exc:
+            raise m.GarageError("Invalid/corrupt Garage database; original left untouched", "backup_invalid") from exc
         finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
+            source.close()
 
     @staticmethod
     def restore(backup_path, destination):
         source_path = Path(backup_path).expanduser().absolute()
         target_dir = Path(destination).expanduser().absolute()
-        if source_path.is_symlink() or not source_path.is_file():
-            m.fail("Choose a regular trusted Garage backup")
-        if target_dir.exists() and (target_dir.is_symlink() or any(target_dir.iterdir())):
+        Store.inspect_file(source_path)
+        if target_dir.exists() and (target_dir.is_symlink() or not target_dir.is_dir() or any(target_dir.iterdir())):
             m.fail("Restore destination must be a new or empty directory")
         source = sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True)
         try:
-            validate_schema(source)
-            if [row[0] for row in source.execute("PRAGMA integrity_check")] != ["ok"]:
-                m.fail("Backup is corrupt; original left untouched")
-            # Parse every record before any destination write. Only exact app schemas pass.
-            records = []
-            for identifier, revision, raw in source.execute("SELECT id, revision, snapshot FROM vehicles"):
-                record = m.snapshot(json.loads(raw))
-                if record["id"] != identifier or record["revision"] != revision:
-                    m.fail("Backup identity/revision index does not match its records")
-                records.append(record)
-            if len(records) > m.MAX_VEHICLES:
-                m.fail("Backup exceeds supported collection size")
-            Store.metadata(source)
-            Store.assert_references(source, records)
-            Store.assert_capacity(source, records)
-            expected_refs = {(*m.ref_key(ref), record["id"]) for record in records for ref in record["data"]["external_refs"]}
-            if set(source.execute("SELECT * FROM external_refs")) != expected_refs:
-                m.fail("Backup reference index is inconsistent")
-            if source.execute("PRAGMA foreign_key_check").fetchall():
-                m.fail("Backup has broken references")
-            latest = {}
-            for identifier, action, at, context, before_raw, after_raw in source.execute(
-                    "SELECT vehicle_id,action,at,context,before_snapshot,after_snapshot FROM events ORDER BY seq"):
-                if action not in ("create", "edit", "import"):
-                    m.fail("Backup has an unsupported history action")
-                m.timestamp(at)
-                if not isinstance(m.strict_json(context), dict):
-                    m.fail("Backup has invalid history context")
-                after = m.snapshot(m.strict_json(after_raw))
-                before = m.snapshot(m.strict_json(before_raw)) if before_raw is not None else None
-                if after["id"] != identifier or (before and before["id"] != identifier):
-                    m.fail("Backup has inconsistent history identity")
-                if latest.get(identifier) != before:
-                    m.fail("Backup history chain is inconsistent")
-                latest[identifier] = after
-            if latest != {record["id"]: record for record in records}:
-                m.fail("Backup history does not match its current records")
-            for (receipt_raw,) in source.execute("SELECT result FROM receipts"):
-                receipt = m.strict_json(receipt_raw)
-                if not isinstance(receipt, dict) or not {"receipt", "file_digest", "added", "updated", "skipped"} <= set(receipt):
-                    m.fail("Backup has an invalid import receipt")
+            # Validate again within the read snapshot used for the copy.
+            source.execute("BEGIN")
+            report = validate_content(source, allow_legacy=True)
             target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             fd, temporary = tempfile.mkstemp(prefix=".restore-", dir=target_dir)
             os.close(fd)
@@ -329,15 +332,32 @@ class Store:
                     source.backup(target)
                 with open(temporary, "rb") as handle:
                     os.fsync(handle.fileno())
-                # Hard-link without replacement prevents a race from overwriting another database.
                 os.link(temporary, target_dir / "garage.sqlite3")
                 os.unlink(temporary)
                 sync_directory(target_dir)
             finally:
-                if os.path.exists(temporary):
-                    os.unlink(temporary)
-        except (sqlite3.DatabaseError, ValueError, KeyError) as exc:
-            raise m.GarageError("Invalid/corrupt Garage backup; original left untouched", "backup_invalid") from exc
+                if os.path.exists(temporary): os.unlink(temporary)
         finally:
             source.close()
-        return {"path": str(target_dir / "garage.sqlite3"), "integrity": "ok", "source_untouched": True}
+        return {"path": str(target_dir / "garage.sqlite3"), "integrity": "ok", "source_untouched": True,
+                "schema_version": report["schema_version"], "migration_required": report["schema_version"] == 1}
+
+
+def backup_connection(source, directory, label="garage"):
+    target_dir = Path(directory) / "backups"
+    target_dir.mkdir(mode=0o700, exist_ok=True)
+    if target_dir.is_symlink(): m.fail("Backup directory must not be a symlink")
+    target = target_dir / (label + "-" + m.now().replace(":", "-") + "-" + m.new_id()[:8] + ".sqlite3")
+    fd, temporary = tempfile.mkstemp(prefix=".backup-", dir=target_dir)
+    os.close(fd)
+    try:
+        with sqlite3.connect(temporary) as destination:
+            source.backup(destination)
+            validate_content(destination, allow_legacy=True)
+        with open(temporary, "rb") as handle: os.fsync(handle.fileno())
+        os.link(temporary, target)
+        os.unlink(temporary)
+        sync_directory(target_dir)
+        return {"path": str(target), "integrity": "ok", "restore": "Restore into a new empty directory; keep the original"}
+    finally:
+        if os.path.exists(temporary): os.unlink(temporary)

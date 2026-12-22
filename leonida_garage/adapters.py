@@ -53,10 +53,33 @@ def preview_observations(store, value):
         observed = {"name": m.string(item["name"], "name", 120, empty=False),
                     "model": m.string(item["model"], "model", 120), "customization": m.settings(item["settings"])}
         local = index.get(m.ref_key(ref))
+        changes = m.diff({key: local["data"][key] for key in observed}, observed) if local else []
+        decision_key = m.fingerprint(ref)
         rows.append({"external_ref": ref, "status": "matched" if local else "unmatched",
+                     "review_status": "conflict" if local and changes else "unchanged" if local else "unmatched",
+                     "decision_key": decision_key,
+                     "allowed": ["keep_local", "investigate", "acknowledge_difference"] if local and changes else ["acknowledge"] if local else ["leave_unlinked", "investigate"],
                      "local_vehicle_id": local["id"] if local else None,
                      "observed": observed, "unverified_ownership_claim": item["ownership"],
-                     "diff": m.diff({key: local["data"][key] for key in observed}, observed) if local else []})
-    return {"synthetic_only": True, "native_verified": False, "mutation_available": False,
+                     "diff": changes})
+    result = {"synthetic_only": True, "native_verified": False, "mutation_available": False,
             "collection_generation": collection["generation"], "snapshot_id": context["snapshot_id"], "rows": rows,
             "notice": "Read-only synthetic comparison. No state is changed; missing vehicles never imply deletion or lost ownership."}
+    result["decisions"] = {row["decision_key"]: row["allowed"][0] for row in rows}
+    result["token"] = m.fingerprint({"snapshot": value, "collection_id": collection["collection_id"], "generation": collection["generation"]})
+    return result
+
+
+def review_observations(store, value, token, decisions):
+    plan = preview_observations(store, value)
+    if token != plan["token"]:
+        raise m.GarageError("Observation snapshot or collection changed; compare again", "stale_preview", 409)
+    if not isinstance(decisions, dict) or set(decisions) != set(plan["decisions"]):
+        m.fail("Supply one explicit decision per observation row")
+    for row in plan["rows"]:
+        choice = decisions[row["decision_key"]]
+        if choice not in row["allowed"]: m.fail("Invalid read-only reconciliation decision")
+        row["decision"] = choice
+    return {"format": "leonida-garage-read-only-review", "version": 1, "reviewed_at": m.now(), "rows": plan["rows"],
+            "snapshot_id": plan["snapshot_id"], "collection_generation": plan["collection_generation"], "synthetic_only": True,
+            "native_verified": False, "mutation_available": False, "notice": "Review report only; no ledger or game data was modified."}

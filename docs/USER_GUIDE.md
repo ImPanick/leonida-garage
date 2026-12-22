@@ -1,53 +1,74 @@
-# Collection and recovery guide
+# Collection, transfer and recovery guide
 
-## Add and organize
+## Collect and identify
 
-Choose **Add vehicle**, name it, select owned/observed/desired, and save. Owned means your manual claim. A new vehicle gets a permanent local UUID; changing its name, plate, model, state, notes or preset does not change that identity. Two vehicles can share a plate. Matching plates, or matching names and models, require explicit duplicate review when creating a new record. Distinct cars remain distinct after acknowledgment.
+Choose **Add vehicle**, name it, choose owned/observed/desired, and save. Owned is your manual claim. A permanent local UUID follows that car through renames, model-label changes, allocation changes, exports and imports. A plate may repeat; matching plates or matching name/model labels require explicit duplicate acknowledgment when creating another car. Archive hides a record from the default list while keeping its identity/history. Enable **Include archived** to find it again.
 
-Use notes for acquisition details, last-seen locations/dates and rare-car observations. Tags, favorites and the search/state controls help organize the collection. Archiving hides a record from the default list while retaining its ID, history and external references. Enable **Include archived** to find it again. No hard-delete operation is provided.
+Use notes for acquisition, ownership details and dated sightings. Favorites, custom tags and combined filters organize the collection. Search includes personal names/model labels, catalog manufacturer/model/variant labels, notes, plates and tags. Exact tag matching is case-insensitive. Dashboard totals include archived records; the default list excludes them.
 
-Customization uses your own setting labels and text values. Add named vehicle loadouts for different equipment/appearance preferences. An active definition is just your preferred preset in this ledger. Preset UUIDs belong to the vehicle and are preserved through exports. This release covers vehicle loadouts only; player gear and outfits are outside its schema.
+## Garages and catalog variants
 
-Every save commits a transaction. If another tab/process edits the record first, saving an older revision fails; copy any unsaved notes elsewhere, reload, and review the current record. Local history shows each committed before/after snapshot and source. Loading an older version into the form changes nothing until you save it as a new revision. The local history is application-maintained history, not a tamper-proof attestation.
+Create a personal garage with a unique name, location, notes and numbered capacity. In a manually owned vehicle, choose a garage and explicit slot, or **Find next free slot**, then save. A suggestion is checked again at commit: another writer may have taken that slot. Duplicate reservations and capacity reductions below reserved slots fail atomically. Archived vehicles keep reservations. **Clear allocation** releases the slot when you save. Changing an allocated car to observed/desired also requires clearing its allocation. Archiving a garage preserves existing reservations and prevents new ones.
+
+Create your own catalog models with manufacturer, notes, tags and variant definitions. Each model/variant gets a local UUID. Link a car to the model and optional variant; those links survive renaming. A car's personal model label is independent: **Use catalog name as model label** copies the current model name only when requested. Variants must belong to the chosen model. A referenced variant cannot be removed; archive it instead. Archived models/variants keep existing links and refuse new links. No game catalog or native identifiers are supplied.
+
+Resource panels show capacity/inventory and revision history. A historical garage/model version can be loaded into its form and saved as a new revision if current references/capacity still permit it. Garage names and manufacturer/model pairs are unique case-insensitively, including archived records.
+
+## Loadouts, compare and review
+
+Customization and vehicle loadouts use your own labels and text values. The active definition changes only this ledger. In **Compare configurations**, choose a vehicle and either base customization or a named loadout on each side. A loadout overlays the base settings for comparison; added, removed and changed text values appear in the diff. No configuration is applied to a game.
+
+Ordinary save checks the current record revision. **Review changes** previews the committed/proposed field differences without writing; **Save reviewed change** rejects a changed file/collection or stale review. Editing the form closes its previous review. If another process edits first, preserve unsaved notes elsewhere, reload and review the current version.
+
+Vehicle history offers two recovery choices: load old data into the editor for further changes, or **Review restoring this version**. Reviewed history recovery validates today's slot/model/reference constraints, creates a backup and writes a new `undo` revision. It never erases the intervening history or takes a slot now occupied by another car. Repeated application of one reviewed change returns the original receipt.
+
+History loads in bounded pages. **Load older revisions** uses sequence cursors so newly arriving edits do not shift older pages. Local history explains application changes; it is not cryptographic proof against someone who can edit the database.
 
 ## Export and reviewed import
 
-**Export JSON** downloads committed records, including archived vehicles, durable IDs, source origin claims, settings and presets. Unsaved forms are excluded. A JSON export is portable collection data; it omits the full local audit and import receipt tables. Keep a SQLite backup as well when you want exact local recovery.
+**Export JSON** downloads committed vehicles, garages, models/variants and claimed origins, including archived records. Unsaved forms are excluded. JSON omits full local history and retry receipts; exact SQLite backups include them.
 
-1. Choose a Garage export and **Preview import**. Preview never changes the collection.
-2. New records default to add. Possible duplicates default to skip and show up to five advisory match examples; search for more if needed. Identical records are skipped. Same-ID changes show a field-level local/incoming diff and default to keep local. Choosing use incoming replaces that vehicle's data as a whole with the reviewed incoming data. It never deletes local vehicles absent from the file.
-3. External identity collisions are blocked; the file cannot attach an already-owned scoped reference to another local UUID. Correct the source's mistaken identity manually and preview again. The app does not guess which UUID is authoritative.
-4. **Apply reviewed decisions** creates a verified pre-import backup for any vehicle changes, then commits all reviewed changes or none. A stale preview or changed file is rejected. Repeated submission of the same reviewed plan/decisions returns its durable receipt, preventing duplicate changes. Preview again to make a different intentional decision after later edits.
+1. Choose an export and **Preview import**. This writes nothing. Format 1 converts to nullable new vehicle links and empty resources; format 2 includes the whole collector model.
+2. New entries default to add; unchanged entries skip. Same-ID data changes show field-level diffs and default to keep local. Choosing use incoming replaces that record's reviewed data while retaining local origin/creation date and advancing its local revision.
+3. Possible duplicate vehicles default to skip and show up to five advisory examples. Identity collisions are blocked. A new garage/model with a conflicting unique name is also blocked; correct the source identity/name instead of assuming two UUIDs refer to the same record.
+4. Review vehicle **and** garage/catalog choices together. A skipped required garage/model, capacity conflict, wrong-model variant or occupied slot can make a combination invalid. **Validate reviewed choices** checks that complete proposed collection without changing it.
+5. **Apply reviewed decisions** verifies freshness again, creates a pre-import backup for changes, then commits every selected resource/vehicle change or none. Missing incoming cars never delete local ones. Retry receipts prevent repeated clicks from duplicating effects. Preview again for a later intentional decision.
 
-Imported origin fields are retained as source claims, not trusted proof. Local history records the importing collection, source collection, source revision and document digest. Replaced records keep their local origin and creation date and advance the local revision; a new imported vehicle starts local revision 1. No imported field can grant verified native ownership.
+New imported entries start local revision 1. Origin fields remain untrusted source claims; local history records the actual importing action, source collection/revision/origin claim and document digest. No imported field grants verified native ownership.
 
-Advanced external references use `(namespace, profile, save_slot, key)` as a unique tuple. Enter only a stable reference you understand; uniqueness does not prove its accuracy. Plates and transient entity handles are rejected as reference namespaces. Changing profile or save slot scopes creates a different reference; it does not establish that two cars are the same.
+External references use unique `(namespace, profile, save_slot, key)` tuples. They are unverified user data. Plate text or transient handles are insufficient durable identities. The tool never guesses a match or silently re-keys a record.
 
-CLI equivalents (output files must not already exist):
+CLI transfer equivalents (output paths must not already exist):
 
 ```sh
 python3 -m leonida_garage --data-dir GARAGE export --output collection.json
-python3 -m leonida_garage --data-dir OTHER_GARAGE import-preview --input collection.json --output review.json
+python3 -m leonida_garage --data-dir OTHER import-preview --input collection.json --output review.json
+python3 -m leonida_garage --data-dir OTHER import-check --input collection.json --plan review.json
+python3 -m leonida_garage --data-dir OTHER import-apply --input collection.json --plan review.json
 ```
 
-Inspect `review.json`, especially each item's status, diff and incoming record. Edit only its `decisions` mapping. Allowed choices are listed per item. Then:
+Inspect every item's status/diff/incoming data. Edit only the `decisions` mapping, using permitted actions. Vehicle decision keys are UUIDs; resource keys are `garage/UUID` or `catalog/UUID`. Changed source files or collection generations require a new preview.
+
+## Back up, diagnose and recover
+
+**Create verified backup**, or `python3 -m leonida_garage --data-dir GARAGE backup`, uses SQLite's backup API, validates complete schema/content/history, flushes and gives the backup a new unique name in `GARAGE/backups`. Important imports, schema upgrades and reviewed undo create backups automatically; routine edits do not. Backups are never automatically pruned. Copy important files to another disk.
 
 ```sh
-python3 -m leonida_garage --data-dir OTHER_GARAGE import-apply --input collection.json --plan review.json
+python3 -m leonida_garage doctor --input BACKUP_OR_DATABASE
+python3 -m leonida_garage restore --input TRUSTED_BACKUP --into NEW_EMPTY_FOLDER
+python3 -m leonida_garage --data-dir NEW_EMPTY_FOLDER status
 ```
 
-`add --input vehicle.json` accepts a data object with at least `name`; defaults fill the other fields. `edit ID --input data.json --expected-revision N` requires the complete data object from list/export. `history ID` prints source and revision history. All CLI commands return JSON, use exit 2 for validation/storage errors, and preserve prior committed state on failure.
+Doctor reads a consistent snapshot and checks schema/application identity, physical integrity, references/indexes, current records, revision chains and receipt structure. Restore validates the source before copying it into a new/empty folder, never overwrites an existing database, and leaves the source intact. A schema 1 recovery needs explicit migration before 0.2 can open it. Inspect the recovered collection before retiring the original folder.
 
-## Backup and recover
+If corruption or write failure occurs, stop the server, keep the original database **and** any WAL/SHM files, and check storage/permissions. Do not delete sidecars or copy a live database alone. Restore a trusted SQLite backup to recover exact history. If only a JSON export remains, preview/import it into a fresh directory; its records return, but omitted local history/receipts do not. An existing empty, malformed or unknown-version database is refused without reset.
 
-**Create verified backup**, or `python3 -m leonida_garage --data-dir GARAGE backup`, uses SQLite's backup API, validates schema/integrity, flushes and atomically names a new backup in `GARAGE/backups`. Each backup has a unique timestamp/name and is never reused. Pre-import backups are automatic; routine individual edits do not create automatic backups. History can recover an earlier individual record. Copy important backups to another disk; the app does not rotate or delete them automatically.
+SQLite uses full synchronous WAL transactions. Recovery depends on the OS/filesystem honoring durability, atomic file creation and hard-link support. A failed write preserves the previous committed state; a failed required backup prevents import/undo writes. A storage failure after a backup/recovery file was created can leave that uniquely named file despite a reported error; verify it with doctor before trusting it. Backups and exports contain unencrypted personal notes.
 
-For exact recovery:
+## Additional CLI operations
 
-1. Stop the server. Keep the original folder, including any `garage.sqlite3-wal`/`-shm` files. Do not reset, delete sidecars, or copy a live database by itself.
-2. Choose a trusted Garage-created backup, then run `python3 -m leonida_garage restore --input BACKUP --into NEW_EMPTY_FOLDER`. Restore rejects unsupported/corrupt schemas and occupied destinations. It leaves the source untouched and creates a new database without overwriting any existing database.
-3. Run `python3 -m leonida_garage --data-dir NEW_EMPTY_FOLDER status`, then `serve` with that directory. Inspect vehicles, loadouts and history before retiring the old folder.
+`resource-add garage|catalog --input FILE` creates a resource; `resource-edit KIND ID --input FILE --expected-revision N` requires complete data. `add --input FILE` requires a vehicle name; `edit ID --input FILE --expected-revision N` requires complete vehicle data. `dashboard` reports inventory. `query --input FILE` accepts string query options such as `{"tag":"rare","garage":"unallocated","page":"1","page_size":"40"}`.
 
-If a write fails, check disk space, permissions and concurrent processes. The UI reports failure and does not silently replace the database. The database uses full synchronous WAL transactions; recovery still depends on the OS/filesystem honoring durability. A process interrupted before commit leaves the preceding committed data. A failed backup prevents an import from starting its vehicle writes. A backup flush/rename failure can leave a completed uniquely named file even if the operation reports a storage error; inspect integrity before trusting it.
+`compare --input FILE` accepts `left`/`right`, each with `vehicle_id` and nullable `loadout_id`. `change-preview ID --input FILE --expected-revision N --output PLAN`, `undo-preview ID --sequence N --output PLAN`, and `change-apply --plan PLAN` provide reviewed vehicle edits/recovery. `history ID --kind vehicle|garage|catalog --limit 100 --before SEQUENCE` retrieves older revisions. History pages can contain fewer than the requested limit because of the byte budget; continue from the last returned sequence.
 
-Schema 1 is the only supported database and JSON version. Unknown versions fail without migration/reset. Preserve the original file and use a matching app version. Backups also contain personal notes and are unencrypted.
+All CLI commands return JSON. Validation/storage errors use exit 2. Use `--help` on a command for its exact arguments.

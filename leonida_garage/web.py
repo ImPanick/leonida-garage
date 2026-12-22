@@ -3,17 +3,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import secrets
 import sqlite3
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from . import model as m
-from . import transfers
-from .adapters import preview_observations
+from . import transfers, reviews, collector
+from .adapters import preview_observations, review_observations
 
 STATIC = Path(__file__).with_name("static")
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "LeonidaGarage/0.1"
+    server_version = "LeonidaGarage/0.2"
     sys_version = ""
 
     def log_message(self, *_):
@@ -63,11 +63,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         path = urlsplit(self.path).path
+        query_values = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=20)
+        if any(len(values) != 1 for values in query_values.values()): m.fail("Repeated query parameters are unsupported")
+        options = {key: values[0] for key, values in query_values.items()}
         api = path.startswith("/api/")
         self.validate_access(api)
         if method == "GET" and not api:
             assets = {"/": ("index.html", "text/html; charset=utf-8"),
                       "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+                      "/collector.js": ("collector.js", "text/javascript; charset=utf-8"),
                       "/style.css": ("style.css", "text/css; charset=utf-8")}
             if path not in assets:
                 raise m.GarageError("Not found", "not_found", 404)
@@ -79,12 +83,38 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(store.status())
             if path == "/api/vehicles":
                 return self.response(store.list())
+            if path == "/api/dashboard":
+                return self.response(collector.dashboard(store.list()))
+            if path == "/api/query":
+                return self.response(collector.query(store.list(), options))
             if path == "/api/export":
                 return self.response(store.export(), attachment="leonida-garage.json")
             if path.startswith("/api/history/"):
-                return self.response(store.history(path.removeprefix("/api/history/")))
+                m.object_keys(options, {"limit", "offset", "kind", "before"})
+                try:
+                    limit, offset = int(options.get("limit", "100")), int(options.get("offset", "0"))
+                    cursor = int(options["before"]) if "before" in options else None
+                except ValueError: m.fail("Invalid history pagination")
+                return self.response(store.history(path.removeprefix("/api/history/"), limit, offset, options.get("kind", "vehicle"), cursor))
         if method == "POST":
             body = self.body()
+            if path == "/api/resources":
+                m.object_keys(body, {"kind", "data", "id", "expected_revision"}, {"kind", "data"})
+                if "id" in body:
+                    if "expected_revision" not in body: m.fail("expected_revision is required")
+                    return self.response(store.update_resource(body["kind"], body["id"], body["data"], body["expected_revision"]))
+                return self.response(store.create_resource(body["kind"], body["data"]), 201)
+            if path == "/api/compare":
+                m.object_keys(body, {"left", "right"}, {"left", "right"})
+                return self.response(collector.compare(store.list(), body["left"], body["right"]))
+            if path == "/api/change-preview":
+                m.object_keys(body, {"id", "data", "expected_revision"}, {"id", "data", "expected_revision"})
+                return self.response(reviews.preview(store, body["id"], body["data"], body["expected_revision"]))
+            if path == "/api/undo-preview":
+                m.object_keys(body, {"id", "source_sequence"}, {"id", "source_sequence"})
+                return self.response(reviews.preview(store, body["id"], action="undo", source_sequence=body["source_sequence"]))
+            if path == "/api/change-apply":
+                return self.response(reviews.apply(store, body))
             if path == "/api/vehicles":
                 m.object_keys(body, {"data", "acknowledge_duplicates"}, {"data"})
                 return self.response(store.create(body["data"], body.get("acknowledge_duplicates", False)), 201)
@@ -93,11 +123,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(store.update(path.removeprefix("/api/vehicles/"), body["data"], body["expected_revision"]))
             if path == "/api/import-preview":
                 return self.response(transfers.preview(store, body))
-            if path == "/api/import-apply":
+            if path in ("/api/import-apply", "/api/import-check"):
                 m.object_keys(body, {"document", "token", "decisions"}, {"document", "token", "decisions"})
-                return self.response(transfers.apply(store, body["document"], body["token"], body["decisions"]))
+                operation = transfers.apply if path == "/api/import-apply" else transfers.check
+                return self.response(operation(store, body["document"], body["token"], body["decisions"]))
             if path == "/api/adapter-preview":
                 return self.response(preview_observations(store, body))
+            if path == "/api/adapter-review":
+                m.object_keys(body, {"snapshot", "token", "decisions"}, {"snapshot", "token", "decisions"})
+                return self.response(review_observations(store, body["snapshot"], body["token"], body["decisions"]))
             if path == "/api/backup":
                 m.object_keys(body, set())
                 return self.response(store.backup(), 201)
@@ -109,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             self.dispatch(method)
         except m.GarageError as exc:
             self.response({"error": exc.code, "message": str(exc), "details": exc.details}, exc.status)
+        except ValueError:
+            self.response({"error": "invalid_input", "message": "Invalid request/query encoding or field count"}, 400)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except (sqlite3.DatabaseError, OSError):

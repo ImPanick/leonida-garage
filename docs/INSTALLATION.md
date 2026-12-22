@@ -1,23 +1,34 @@
 # Installation, update and removal
 
-Use Python 3.11+ and a current browser. The normal source-folder installation is entirely offline and requires no package installer or downloaded dependency.
+Use Python 3.11+ and a current browser. Source-folder use is completely offline and needs no package installer or downloaded dependency.
 
-1. Extract the public source archive into its own folder. Keep the source folder separate from vehicle data.
-2. Open a terminal in that folder. Check `python3 --version` (`python` may be the command on Windows).
-3. Start `python3 -m leonida_garage --data-dir /path/to/my-garage serve`. Choose a writable local folder dedicated to Garage. The app creates it if needed. A relative path is relative to the terminal's current folder.
-4. Open the exact `http://127.0.0.1:PORT/#token=…` URL printed in the terminal. Keep that terminal running. The token is specific to this server session and is removed from the address bar after the UI loads. Refresh works in the same tab through session storage. A fresh tab needs the startup URL again.
-5. Stop with Ctrl+C. Restart with the same data directory to keep the same collection. Use `status` in place of `serve` to check integrity.
+1. Extract the public source into its own folder. Keep collection data separate.
+2. Open a terminal in that folder and check `python3 --version` (`python` may be the command on Windows).
+3. Start `python3 -m leonida_garage --data-dir /path/to/my-garage serve`. Choose a dedicated writable local folder. Relative paths are relative to the terminal's current folder.
+4. Open the exact `http://127.0.0.1:PORT/#token=…` URL printed in the terminal. Keep the terminal running. The session token is removed from the address bar after loading and kept in per-tab session storage. Refresh works in the same tab; a fresh tab needs the startup URL.
+5. Stop with Ctrl+C. Restart with the same directory to retain the collection. Use `status` instead of `serve` for a full integrity check.
 
-There is no bundled launcher, global input hook, game loader or native mod installer. Port binding is fixed to loopback. Do not expose the server through a public proxy. The server is for one local trusted user; filesystem access permits reading its unencrypted database and backups.
+There is no bundled game launcher, runner, loader, injected component or native mod installer. The server binds only loopback. It is for one trusted local user; do not expose it through a public proxy. Same-user filesystem access permits reading the unencrypted database, notes and backups.
 
-The optional standard Python package path uses the included `pyproject.toml`. If setuptools 68+ is already available in your environment, `python3 -m pip install --no-deps --no-build-isolation .` installs the module and `leonida-garage` command. This optional build path needs build tooling; source-folder use remains dependency-free. Python packaging uses explicit package and static-file allowlists and excludes development documents.
+The optional conventional Python installation uses `pyproject.toml`. If setuptools 68+ is already present, `python3 -m pip install --no-deps --no-build-isolation .` installs the module and `leonida-garage` command. That build route needs build tooling; source-folder use needs none. Explicit package/static-file allowlists exclude development documents. Standard Python packaging maintains its usual distribution `RECORD` ownership receipt.
 
-## Update
+## Update from 0.1/schema 1
 
-Create a verified backup and JSON export, stop the server, and extract the new source into a separate new folder. Start it with the same explicit data directory. Unsupported database schema versions are refused without reset. This release uses schema 1 and performs no schema migration. Keep the previous source and backup until you have inspected the updated collection. Do not merge different data folders by copying SQLite files over one another; use import preview.
+Stop the old server, retain the old source, and extract 0.2 into a separate source folder. Run:
+
+```sh
+python3 -m leonida_garage --data-dir GARAGE migrate
+python3 -m leonida_garage --data-dir GARAGE migrate --apply
+python3 -m leonida_garage --data-dir GARAGE status
+python3 -m leonida_garage --data-dir GARAGE serve
+```
+
+Dry-run validates the existing schema and complete history without upgrading it. Apply acquires the writer lock, validates again, creates a verified pre-migration schema 1 backup, then upgrades tables, snapshots/history and the schema version in one transaction. IDs, source metadata, revisions and event sequences are retained. Vehicle catalog/allocation links start empty. A failed upgrade rolls back. Corrupt or unknown schemas are refused; an existing empty database is not silently initialized over.
+
+The old app cannot open schema 2. To roll back, restore the pre-migration backup into a **new empty folder**, then use the retained matching old app against that folder. Do not overwrite the upgraded database. JSON format 1 imports work directly in 0.2 through preview; previous review plans must be generated again. JSON format 2 is not a 0.1 interchange format.
+
+For subsequent updates, create a verified backup/export, stop the server, extract the new source separately, and inspect it against the same data directory only after following its version instructions. Do not merge SQLite files by copying them over each other; use reviewed JSON transfer.
 
 ## Remove
 
-Stop the server. Remove only the extracted source folder (or use `python3 -m pip uninstall leonida-garage` for a standard package installation). The source-folder installation owns exactly the extracted source files and creates no system services or registry entries. A standard Python installation has its usual distribution `RECORD` receipt. Both methods retain the separate data directory. Delete that directory and separately copied exports/backups only if you intend to remove your personal collection.
-
-The project has no external service or mandatory integration to disconnect. Keep data out of the source folder so replacing/removing source cannot remove your collection.
+Stop the server and remove only the extracted source folder. Its installation owns the extracted source files and creates no system service or registry entry. For a conventional package install, use `python3 -m pip uninstall leonida-garage`. Both retain the separate data folder. Delete that folder and separately copied exports/backups only if you intend to delete the personal collection.

@@ -98,9 +98,9 @@ class HttpEntryTests(unittest.TestCase):
         self.assertEqual(self.call("/api/vehicles/" + record["id"], {"data": data, "expected_revision": 1})[0], 409)
         status, export, _ = self.call("/api/export"); self.assertEqual(status, 200)
         incoming = copy.deepcopy(export)
-        incoming["vehicles"][0]["data"]["notes"] = "Imported HTTP note"
+        next(v for v in incoming["vehicles"] if v["id"] == record["id"])["data"]["notes"] = "Imported HTTP note"
         status, plan, _ = self.call("/api/import-preview", incoming); self.assertEqual(status, 200)
-        self.assertEqual(plan["items"][0]["status"], "conflict")
+        self.assertEqual(next(i for i in plan["items"] if i["id"] == record["id"])["status"], "conflict")
         plan["decisions"][record["id"]] = "use_incoming"
         payload = {"document": incoming, "token": plan["token"], "decisions": plan["decisions"]}
         status, receipt, _ = self.call("/api/import-apply", payload); self.assertEqual(status, 200)
@@ -111,3 +111,62 @@ class HttpEntryTests(unittest.TestCase):
         self.assertEqual(history[0]["after"]["data"]["loadouts"], [preset])
         self.assertEqual(self.call("/api/backup", {})[0], 201)
         self.assertFalse(self.call("/api/status")[1]["native_support"])
+
+    def test_http_resources_queries_compare_review_undo_and_reconciliation(self):
+        from leonida_garage.model import new_id
+        from test_core import observations
+        garage = self.call("/api/resources", {"kind": "garage", "data": {"name": "HTTP Garage " + new_id()[:8], "capacity": 2}})[1]
+        variant_id, preset_id = new_id(), new_id()
+        model = self.call("/api/resources", {"kind": "catalog", "data": {"name": "HTTP Model " + new_id()[:8], "manufacturer": "Original fixture", "variants": [{"id": variant_id, "name": "Touring", "description": "Original", "archived": False}]}})[1]
+        payload = {"name": "HTTP collector car", "state": "owned", "favorite": True, "tags": ["rare"], "notes": "before review", "customization": {"paint": "green"},
+                   "loadouts": [{"id": preset_id, "name": "Weekend", "notes": "", "settings": {"paint": "red"}}], "catalog_id": model["id"], "variant_id": variant_id,
+                   "garage_id": garage["id"], "garage_slot": 2, "external_refs": [{"namespace": "example.synthetic", "profile": "demo", "save_slot": "slot-1", "key": "stable-1"}]}
+        status, record, _ = self.call("/api/vehicles", {"data": payload}); self.assertEqual(status, 201)
+        self.assertEqual(self.call("/api/resources", {"kind": [], "data": {"name": "bad"}})[0], 400)
+        self.assertEqual(self.call("/api/resources", {"kind": "garage", "id": garage["id"], "expected_revision": 1, "data": {**garage["data"], "capacity": 1}})[0], 409)
+        result = self.call("/api/query?garage=" + garage["id"] + "&tag=RARE&favorite=true")[1]
+        self.assertEqual([r["id"] for r in result["vehicles"]], [record["id"]])
+        self.assertEqual(next(g for g in self.call("/api/dashboard")[1]["garages"] if g["id"] == garage["id"])["reserved"], 1)
+        self.assertEqual(self.call("/api/query?q=one&q=two")[0], 400)
+        self.assertEqual(self.call("/api/query?" + "&".join(f"field{i}=x" for i in range(21)))[0], 400)
+        self.assertEqual(self.call("/api/history/" + record["id"] + "?limit=0")[0], 400)
+        result = self.call("/api/compare", {"left": {"vehicle_id": record["id"], "loadout_id": None}, "right": {"vehicle_id": record["id"], "loadout_id": preset_id}})[1]
+        self.assertEqual(result["diff"][0]["path"], "settings.paint")
+        plan = self.call("/api/change-preview", {"id": record["id"], "data": {**record["data"], "notes": "reviewed"}, "expected_revision": 1})[1]
+        status, saved, _ = self.call("/api/change-apply", plan); self.assertEqual(status, 200); self.assertEqual(saved["vehicle"]["revision"], 2)
+        history = self.call("/api/history/" + record["id"])[1]
+        undo = self.call("/api/undo-preview", {"id": record["id"], "source_sequence": history[-1]["sequence"]})[1]
+        undone = self.call("/api/change-apply", undo)[1]
+        self.assertEqual(undone["vehicle"]["data"]["notes"], "before review")
+        self.assertTrue(self.call("/api/change-apply", undo)[1]["replayed"])
+        fixture = observations(); plan = self.call("/api/adapter-preview", fixture)[1]
+        before = self.call("/api/vehicles")[1]
+        report = self.call("/api/adapter-review", {"snapshot": fixture, "token": plan["token"], "decisions": plan["decisions"]})[1]
+        self.assertFalse(report["mutation_available"]); self.assertEqual(before, self.call("/api/vehicles")[1])
+        self.assertEqual(len(self.call("/api/history/" + model["id"] + "?kind=catalog")[1]), 1)
+
+
+class CollectorCliTests(unittest.TestCase):
+    def test_real_cli_resources_compare_review_undo_and_doctor(self):
+        from leonida_garage.model import new_id
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); data = root / "data"
+            def file(name, value):
+                path = root / name; path.write_text(json.dumps(value)); return path
+            def cli(*args):
+                result = subprocess.run([sys.executable, "-m", "leonida_garage", "--data-dir", str(data), *map(str,args)], cwd=ROOT, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr); return json.loads(result.stdout)
+            garage = cli("resource-add", "garage", "--input", file("garage.json", {"name": "CLI garage", "capacity": 2}))
+            model = cli("resource-add", "catalog", "--input", file("catalog.json", {"name": "CLI model", "manufacturer": "Original"}))
+            vehicle = cli("add", "--input", file("vehicle.json", {"name": "CLI collector", "state": "owned", "garage_id": garage["id"], "garage_slot": 1, "catalog_id": model["id"]}))
+            self.assertEqual(cli("dashboard")["garages"][0]["reserved"], 1)
+            self.assertEqual(cli("query", "--input", file("query.json", {"garage": garage["id"]}))["total"], 1)
+            comparison = {"left": {"vehicle_id": vehicle["id"], "loadout_id": None}, "right": {"vehicle_id": vehicle["id"], "loadout_id": None}}
+            self.assertEqual(cli("compare", "--input", file("compare.json", comparison))["diff"], [])
+            plan = root / "change.json"
+            cli("change-preview", vehicle["id"], "--input", file("change-data.json", {**vehicle["data"], "notes": "reviewed"}), "--expected-revision", 1, "--output", plan)
+            self.assertEqual(cli("change-apply", "--plan", plan)["vehicle"]["revision"], 2)
+            sequence = cli("history", vehicle["id"])[-1]["sequence"]; undo = root / "undo.json"
+            cli("undo-preview", vehicle["id"], "--sequence", sequence, "--output", undo)
+            self.assertEqual(cli("change-apply", "--plan", undo)["vehicle"]["data"]["notes"], "")
+            self.assertEqual(cli("doctor", "--input", data / "garage.sqlite3")["resources"], 2)

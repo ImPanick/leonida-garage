@@ -2,17 +2,22 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
+import math
 import re
 import unicodedata
 import uuid
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_VEHICLES = 2000
-MAX_COLLECTION_BYTES = 2 * 1024 * 1024
+MAX_COLLECTION_BYTES = 3 * 1024 * 1024
 STATES = ("owned", "observed", "desired")
 DATA_KEYS = {"name", "model", "state", "plate", "favorite", "archived", "tags", "notes",
-             "customization", "loadouts", "active_loadout_id", "external_refs"}
+             "customization", "loadouts", "active_loadout_id", "external_refs",
+             "catalog_id", "variant_id", "garage_id", "garage_slot"}
+LEGACY_DATA_KEYS = DATA_KEYS - {"catalog_id", "variant_id", "garage_id", "garage_slot"}
+RESOURCE_LIMITS = {"garage": 100, "catalog": 500}
 
 
 class GarageError(Exception):
@@ -27,6 +32,13 @@ def fail(message):
 
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def fingerprint(value):
+    try:
+        return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
+    except (ValueError, TypeError, RecursionError):
+        fail("Invalid content for a review fingerprint")
 
 
 def strict_json(raw, maximum=MAX_BYTES):
@@ -46,9 +58,21 @@ def strict_json(raw, maximum=MAX_BYTES):
             result[key] = value
         return result
 
+    def finite_float(value):
+        result = float(value)
+        if not math.isfinite(result): fail("Nonfinite JSON numbers are not allowed")
+        return result
+
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs,
-                          parse_constant=lambda _: fail("Nonfinite JSON numbers are not allowed"))
+        result = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_float=finite_float,
+                            parse_constant=lambda _: fail("Nonfinite JSON numbers are not allowed"))
+        pending = [result]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, str): item.encode("utf-8")
+            elif isinstance(item, dict): pending.extend(item.keys()); pending.extend(item.values())
+            elif isinstance(item, list): pending.extend(item)
+        return result
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise GarageError("Invalid UTF-8 JSON") from exc
 
@@ -140,10 +164,12 @@ def ref_key(ref):
     return tuple(ref[key] for key in ("namespace", "profile", "save_slot", "key"))
 
 
-def data(value, *, complete=False):
-    object_keys(value, DATA_KEYS, DATA_KEYS if complete else {"name"})
+def data(value, *, complete=False, legacy=False):
+    allowed = LEGACY_DATA_KEYS if legacy else DATA_KEYS
+    object_keys(value, allowed, allowed if complete else {"name"})
     defaults = dict(model="", state="desired", plate="", favorite=False, archived=False,
-                    tags=[], notes="", customization={}, loadouts=[], active_loadout_id=None, external_refs=[])
+                    tags=[], notes="", customization={}, loadouts=[], active_loadout_id=None, external_refs=[],
+                    catalog_id=None, variant_id=None, garage_id=None, garage_slot=None)
     defaults.update(value)
     result = {}
     for key, limit in (("name", 120), ("model", 120), ("plate", 32), ("notes", 20000)):
@@ -187,10 +213,20 @@ def data(value, *, complete=False):
     result["external_refs"] = [external_ref(ref) for ref in refs]
     if len({ref_key(ref) for ref in result["external_refs"]}) != len(refs):
         fail("Duplicate external reference")
+    for key in ("catalog_id", "variant_id", "garage_id"):
+        result[key] = uid(defaults[key]) if defaults[key] is not None else None
+    if result["variant_id"] and not result["catalog_id"]:
+        fail("A variant requires its catalog model")
+    slot = defaults["garage_slot"]
+    result["garage_slot"] = integer(slot, "garage slot", 1, 500) if slot is not None else None
+    if bool(result["garage_id"]) != (slot is not None):
+        fail("Garage and numbered slot must be set together")
+    if result["garage_id"] and result["state"] != "owned":
+        fail("Only manually owned vehicles can reserve garage slots")
     return result
 
 
-def snapshot(value):
+def snapshot(value, *, legacy=False):
     keys = {"id", "revision", "created_at", "updated_at", "origin", "data"}
     object_keys(value, keys, keys)
     origin = value["origin"]
@@ -200,18 +236,72 @@ def snapshot(value):
     return {"id": uid(value["id"]), "revision": integer(value["revision"], "revision"),
             "created_at": timestamp(value["created_at"]), "updated_at": timestamp(value["updated_at"]),
             "origin": {"collection_id": uid(origin["collection_id"]), "vehicle_id": uid(origin["vehicle_id"]),
-                       "kind": origin["kind"]}, "data": data(value["data"], complete=True)}
+                       "kind": origin["kind"]}, "data": data(value["data"], complete=True, legacy=legacy)}
+
+
+def resource_data(kind, value, *, complete=False):
+    if not isinstance(kind, str) or kind not in RESOURCE_LIMITS:
+        fail("Resource kind must be garage or catalog")
+    keys = {"name", "notes", "archived"} | ({"capacity", "location"} if kind == "garage" else {"manufacturer", "variants", "tags"})
+    object_keys(value, keys, keys if complete else {"name"})
+    result = {"name": string(value["name"], "name", 120, empty=False),
+              "notes": string(value.get("notes", ""), "notes", 10000, multiline=True), "archived": value.get("archived", False)}
+    if type(result["archived"]) is not bool:
+        fail("archived must be boolean")
+    if kind == "garage":
+        result["capacity"] = integer(value.get("capacity", 1), "capacity", 1, 500)
+        result["location"] = string(value.get("location", ""), "location", 200)
+    else:
+        result["manufacturer"] = string(value.get("manufacturer", ""), "manufacturer", 120)
+        result["tags"] = data({"name": "validation", "tags": value.get("tags", [])})["tags"]
+        variants = value.get("variants", [])
+        if not isinstance(variants, list) or len(variants) > 50:
+            fail("Use at most 50 variants per catalog model")
+        result["variants"], ids, names = [], set(), set()
+        for variant in variants:
+            object_keys(variant, {"id", "name", "description", "archived"}, {"id", "name", "description", "archived"})
+            item = {"id": uid(variant["id"]), "name": string(variant["name"], "variant name", 120, empty=False),
+                    "description": string(variant["description"], "variant description", 2000, multiline=True), "archived": variant["archived"]}
+            if type(item["archived"]) is not bool or item["id"] in ids or item["name"].casefold() in names:
+                fail("Variant IDs/names must be unique and archived must be boolean")
+            ids.add(item["id"]); names.add(item["name"].casefold())
+            result["variants"].append(item)
+    return result
+
+
+def resource_snapshot(kind, value):
+    keys = {"id", "revision", "created_at", "updated_at", "origin", "data"}
+    object_keys(value, keys, keys)
+    origin = value["origin"]
+    object_keys(origin, {"kind", "collection_id", "record_id"}, {"kind", "collection_id", "record_id"})
+    if origin["kind"] not in ("manual", "import"):
+        fail("Unknown origin kind")
+    return {"id": uid(value["id"]), "revision": integer(value["revision"], "revision"),
+            "created_at": timestamp(value["created_at"]), "updated_at": timestamp(value["updated_at"]),
+            "origin": {"kind": origin["kind"], "collection_id": uid(origin["collection_id"]), "record_id": uid(origin["record_id"])},
+            "data": resource_data(kind, value["data"], complete=True)}
 
 
 def document(value):
-    keys = {"format", "version", "collection_id", "exported_at", "vehicles"}
+    if not isinstance(value, dict):
+        fail("Expected a collection object")
+    version = value.get("version")
+    keys = {"format", "version", "collection_id", "exported_at", "vehicles"} | ({"garages", "catalog"} if version == 2 else set())
     object_keys(value, keys, keys)
-    if value["format"] != "leonida-garage" or type(value["version"]) is not int or value["version"] != 1:
+    if value["format"] != "leonida-garage" or type(version) is not int or version not in (1, 2):
         fail("Unsupported collection format/version")
     if not isinstance(value["vehicles"], list) or len(value["vehicles"]) > MAX_VEHICLES:
         fail(f"A collection import supports at most {MAX_VEHICLES} vehicles")
-    result = {"format": value["format"], "version": 1, "collection_id": uid(value["collection_id"]),
-              "exported_at": timestamp(value["exported_at"]), "vehicles": [snapshot(v) for v in value["vehicles"]]}
+    result = {"format": value["format"], "version": 2, "collection_id": uid(value["collection_id"]),
+              "exported_at": timestamp(value["exported_at"]), "vehicles": [snapshot(v, legacy=version == 1) for v in value["vehicles"]]}
+    for kind, key in (("garage", "garages"), ("catalog", "catalog")):
+        records = value.get(key, [])
+        if not isinstance(records, list) or len(records) > RESOURCE_LIMITS[kind]:
+            fail(f"Too many {kind} records")
+        result[key] = [resource_snapshot(kind, record) for record in records]
+    resource_ids = [record["id"] for key in ("garages", "catalog") for record in result[key]]
+    if len(resource_ids) != len(set(resource_ids)):
+        fail("Duplicate resource IDs in import")
     ids, refs = set(), set()
     for vehicle in result["vehicles"]:
         if vehicle["id"] in ids:

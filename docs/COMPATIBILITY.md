@@ -1,19 +1,28 @@
-# Compatibility
+# Compatibility and verification
 
-Leonida Garage 0.1.0 is a standalone offline Python companion. It does not use a game process, plugin loader, injected DLL, native runner, save editor, scraped guide content, third-party assets or proprietary data. It has no required dependency on another mod.
+Leonida Garage 0.2.0 is a standalone offline collector utility. Its supported entry points are the CLI and authenticated loopback UI. Runtime requirements are Python 3.11+ with the standard SQLite module and a modern browser for the UI. Source-folder use needs no installer packages or network connection. It creates no global input bindings, system service, game loader or shared mutable mod state.
 
-The implemented entry points are the CLI and authenticated loopback web UI. Runtime dependencies are Python 3.11+ with its standard SQLite module and a browser for the UI. The source-folder path needs no installer packages. Linux/Python 3.12 is the current validation environment; other Python/OS combinations require their own runtime validation. Ordinary local filesystems with SQLite WAL, atomic rename and hard-link support are required. Network shares and filesystems lacking those semantics are unsupported for data/recovery directories.
+The validated environment is Linux with Python 3.12 and existing Chromium. Other OS/Python/browser combinations need their own runtime validation. Data/recovery folders require a reliable local filesystem with SQLite WAL, durable flush and hard-link/atomic file-creation support. Network shares or filesystems lacking those semantics are unsupported. The UI uses fetch, sessionStorage, crypto.randomUUID, Blob downloads and modern JavaScript. No remote fonts, images, data or libraries are loaded.
 
-The UI uses modern `fetch`, `crypto.randomUUID`, `sessionStorage`, Blob downloads and standard form controls. No remote fonts, libraries or data are loaded. The session token authenticates the local API; Host/Origin checks, bounded JSON requests and a restrictive content policy protect that interface. It is not a multiuser service or an encryption boundary against other programs running as the same OS user.
+Schema 2/JSON format 2 adds garages and model variants. Schema 1 SQLite data requires explicit backed-up migration. Format 1 JSON can be previewed/imported directly; old review plans require a new preview. The old 0.1 app cannot open schema 2/format 2. Unknown or corrupt schemas fail without reset. Preserve a schema 1 backup and the matching older source for rollback into a separate folder.
 
-There is **no native GTA VI support or validation**. Synthetic adapter fixtures test only this project's observation contract and local diff logic. A native-enabled release would need legitimate documented API access, exact supported-build runtime evidence, stable identity across reloads, profile/save-slot proof, ownership semantics and explicit offline-mode safety. Those dependencies have not been established here. Unknown native capabilities fail closed. Native spawning, store/retrieve, equipment application, save writes and online behavior are unavailable.
+There is **no native GTA VI support or runtime validation**. Ownership, capacity, allocations and settings are manual bookkeeping. Synthetic observation fixtures test only this project's contract and comparison/report logic. Game ownership verification, native garage persistence, store/retrieve, spawning, preset application, game save access, mission/protected-vehicle handling and online operation are unavailable. A native-enabled release requires a legitimate supported interface, exact-build offline runtime evidence, stable identity/profile/save-slot proof and a separately reviewed capability gate. No game files or runner are accessed by this release.
 
-## Reproduce local checks
+The independently authored original source is MIT licensed. Rockstar retains ownership of its assets and proprietary code; none are copied or included. Synthetic fixtures use original labels/local UUIDs, not fabricated game identifiers. No third-party asset pack or leaked implementation is bundled. Other mods are not dependencies, and pairwise native compatibility has not been claimed or tested.
+
+## Reproduce standalone checks
 
 ```sh
 python3 -m unittest discover -s tests -v
+python3 scripts/browser_smoke.py
+python3 scripts/browser_collector_smoke.py
+python3 scripts/benchmark.py
 ```
 
-The suite exercises strict input validation, real SQLite persistence, a 120-vehicle/preset round trip, two writers, optimistic conflicts, atomic import rollback, import diff/retry behavior, backup restore/rejection, synthetic adapter gates, subprocess CLI workflows, and actual HTTP server requests through `python3 -m leonida_garage … serve`.
+The standard-library tests cover real subprocess CLI and HTTP entry points, complete collector round trips, allocation races, model/variant reference protection, explicit import dependency conflicts, reviewed undo/retry recovery, schema 1 migration/rollback, physical/logical corruption, strict JSON and API access boundaries. Browser scripts use an already-installed Playwright library and `/usr/bin/chromium` (or `GARAGE_CHROMIUM`) without downloading either. They exercise original and collector UI workflows, keyboard skip navigation, labels, stored text injection, multiple tabs and narrow layouts while recording/blocking remote page requests.
 
-An optional headless browser test is in `scripts/browser_smoke.py`. It uses an **already installed** Playwright library and `/usr/bin/chromium` (or `GARAGE_CHROMIUM`). It starts the real CLI server, interacts with the actual UI and stops/cleans temporary state. It downloads no browser or dependency. Run `python3 scripts/browser_smoke.py`. Screen readers, every browser/OS, real disk exhaustion, machine power loss, large long-lived histories and native game operation need separate verification. Simulated write/permission failures demonstrate rollback paths; they are not full hardware fault validation.
+The benchmark imports 2,000 original synthetic vehicles through real CLI commands, then measures actual HTTP query/dashboard responses. Timings depend on the machine/data and do not describe native game performance. The UI bounds vehicle and history rendering rather than inserting the whole collection at once.
+
+Disk/permission tests inject failures, and a subprocess exits before transaction commit. These are not hardware power-loss or actual disk-exhaustion tests. Screen-reader/browser/OS combinations, long-lived multi-gigabyte histories, failing storage and full machine network disconnection need separate validation. Keyboard/label/layout tests are partial accessibility evidence, not a formal accessibility certification.
+
+The server uses per-session Bearer tokens, exact Host/Origin validation, strict bounded JSON, no request-content logging and a restrictive CSP. User text renders through DOM text/value APIs. This is a local single-user interface, not an internet service or encryption boundary against another process running as the same OS user.
