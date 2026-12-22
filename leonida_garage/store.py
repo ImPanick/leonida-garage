@@ -42,7 +42,8 @@ def validate_schema(conn):
         raise m.GarageError("Database schema differs from the supported schema", "database_format")
 
 
-def candidates(payload, records, exclude=None):
+def candidates(payload, records, exclude=None, limit=5):
+    """Return a bounded set of examples, never an exhaustive identity decision."""
     def norm(value):
         return value.strip().casefold()
     output = []
@@ -56,6 +57,8 @@ def candidates(payload, records, exclude=None):
         if same_plate or (same_model and same_name):
             output.append({"id": record["id"], "name": other["name"],
                            "reason": "matching plate (not an identity)" if same_plate else "matching name and model"})
+            if len(output) >= limit:
+                break
     return output
 
 

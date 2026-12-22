@@ -101,6 +101,16 @@ class LedgerTests(unittest.TestCase):
         self.store.create(vehicle("Different slot", external_refs=[ref(slot="slot-2")]))
         self.assertEqual(len(self.store.list()["vehicles"]), 2)
 
+    def test_possible_duplicate_examples_are_bounded(self):
+        source = Store(self.root / "source")
+        for index in range(12):
+            source.create(vehicle(f"Shared plate {index}", plate="SHARED"), True)
+        plan = transfers.preview(self.store, source.export())
+        self.assertTrue(all(item["status"] == "possible_duplicate" for item in plan["items"]))
+        self.assertTrue(all(len(item["possible_duplicates"]) == 5 for item in plan["items"]))
+        self.assertTrue(all(item["possible_duplicate_examples_limit"] == 5 for item in plan["items"]))
+        self.assertTrue(all(choice == "skip" for choice in plan["decisions"].values()))
+
     def test_two_simultaneous_writers_preserve_one_revision(self):
         record = self.store.create(vehicle())
         second = Store(self.root / "original")

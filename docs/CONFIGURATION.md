@@ -17,4 +17,6 @@ python3 -m leonida_garage --data-dir /path/to/my-garage serve --port 8766
 
 The foundation supports 2,000 records and at most 2 MiB of compact vehicle snapshot data per collection, whichever is reached first. Individual requests/import files are limited to 4 MiB; CLI review-plan reads permit 16 MiB because plans include both versions of conflicts. Exports use compact UTF-8 JSON to stay round-trippable. Each vehicle supports 20 tags, 20 loadouts, 40 fields per settings object, and 10 scoped external references. Notes allow 20,000 characters per vehicle. Validation failures leave the last committed data unchanged.
 
+Duplicate review shows up to five possible-match examples per incoming vehicle to bound preview size. These are advisory examples; all UUID and scoped external-identity checks remain complete. Search the collection to inspect additional lookalikes before choosing to add a distinct car.
+
 Every loadout setting is text. Names/identifiers absent from this ledger's supported schema are rejected; unknown user-supplied model and equipment descriptions remain ordinary text. No text is executed. No automatic conversion to native identifiers exists.

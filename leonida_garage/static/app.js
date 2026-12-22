@@ -162,7 +162,7 @@ run($("previewImport"), async () => {
   for (const item of importPlan.items) {
     const card = element("div", undefined, "plan-item"); card.append(element("h3", item.name + " · " + item.status.replaceAll("_", " ")));
     card.append(element("p", item.id, "muted"));
-    if (item.possible_duplicates.length || item.identity_collisions.length) card.append(element("pre", JSON.stringify({possible_duplicates: item.possible_duplicates, blocked_identity_collisions: item.identity_collisions}, null, 2)));
+    if (item.possible_duplicates.length || item.identity_collisions.length) card.append(element("pre", JSON.stringify({possible_match_examples_up_to_5: item.possible_duplicates, blocked_identity_collisions: item.identity_collisions}, null, 2)));
     const select = element("select");
     for (const action of item.allowed) { const option = element("option", action.replaceAll("_", " ")); option.value = action; select.append(option); }
     select.value = importPlan.decisions[item.id]; select.addEventListener("change", () => { importPlan.decisions[item.id] = select.value; }); card.append(labeled("Decision", select));

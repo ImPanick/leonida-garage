@@ -23,7 +23,7 @@ def plan_for(conn, document):
         possible = candidates(record["data"], list(local.values()), identifier)
         # Also review lookalikes within this import, not only existing records.
         possible.extend(candidates(record["data"], document["vehicles"], identifier))
-        possible = list({entry["id"]: entry for entry in possible}.values())
+        possible = list({entry["id"]: entry for entry in possible}.values())[:5]
         changes = m.diff(before["data"], record["data"]) if before else []
         if clashes:
             status, allowed, default = "identity_collision", ["skip"], "skip"
@@ -38,6 +38,7 @@ def plan_for(conn, document):
         items.append({"id": identifier, "name": record["data"]["name"], "status": status,
                       "allowed": allowed, "diff": changes, "identity_collisions": clashes,
                       "possible_duplicates": possible, "incoming": record,
+                      "possible_duplicate_examples_limit": 5,
                       "local_revision": before["revision"] if before else None})
         decisions[identifier] = default
     return {**meta, "token": digest({"document": document, **meta}), "file_digest": digest(document),
