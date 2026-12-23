@@ -18,6 +18,7 @@ coverage.xml
 garage-ledger.json
 garage-backup.json
 garage-quarantine-*.json
+garage-preupgrade-*.json
 garage-export.json
 garage-import.json
 store.json*

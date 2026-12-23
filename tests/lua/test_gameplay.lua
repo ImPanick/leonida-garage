@@ -29,6 +29,7 @@ local function setup()
   app.bind(row.id); app.capture_preset(row.id, "Original setup")
   local preset = app.record(row.id).presets[1]
   g.parts = {102, 103}
+  app.preview_adopt(row.id, "Game shop setup"); app.confirm_adopt()
   return app, g, row.id, preset.id
 end
 test("strict UTF8 JSON canonical round trip and full64 strings", function()
@@ -101,6 +102,7 @@ test("preview apply verifies disk journal then current exact parts and offers un
 end)
 test("unchanged presets do not create operations", function()
   local app, g, id, preset = setup(); g.parts = {101, 102}
+  app.preview_adopt(id, "Already matched"); app.confirm_adopt()
   denied(function() app.preview(id, preset) end, "already match")
   assert(app.ledger.pending == false and #g.actions == 0)
 end)
@@ -116,7 +118,7 @@ test("expired, stale and altered-car reviews never mutate", function()
   app.preview(id, preset); app.edit(id, "notes", "changed")
   denied(app.confirm, "Preview")
   app.preview(id, preset); g.parts = {101}
-  denied(app.confirm, "changed since preview")
+  denied(app.confirm, "differs from Garage")
   assert(#g.actions == 0)
 end)
 test("repeated confirmation cannot execute the same operation twice", function()
@@ -267,7 +269,12 @@ test("real main entry menus capture, bind, preset, preview, apply, undo and expo
   g.invoke("Vehicle", "Manual collection state", 2)
   g.invoke("Vehicle", "Bind to current car")
   g.text = "Factory fixture"; g.invoke("Vehicle", "Capture named loadout")
+  g.invoke("Vehicle", "Preferred loadout", 2)
+  assert(app.profile(app.ledger.records[1].id).preferred_preset_id == app.ledger.records[1].presets[1].id)
   g.parts = {102, 103}; g.invoke("Loadouts", "Preview Factory fixture")
+  g.text = "Changed at shop"; g.invoke("Vehicle", "Save current restore point")
+  g.invoke("Part change review", "Confirm current restore point")
+  g.invoke("Loadouts", "Preview Factory fixture")
   assert(#g.actions == 0); g.invoke("Part change review", "Confirm part change"); assert(#g.actions == 2)
   g.invoke("Vehicle", "Preview undo last change"); g.invoke("Part change review", "Confirm part change")
   equal(g.parts, {102, 103})
@@ -297,10 +304,12 @@ test("bounded 64-action loadout executes and larger diffs reject before journali
   app.edit(row.id, "state", "owned")
   local preset = app.record(row.id).presets[1].id
   for i = 1, 32 do g.parts[i] = i + 32 end
+  app.preview_adopt(row.id, "Changed setup"); app.confirm_adopt()
   local start = os.clock(); local preview = app.preview(row.id, preset)
   assert(#preview.add + #preview.remove == 64); app.confirm()
   assert(#g.actions == 64 and os.clock() - start < 1.5, "synthetic callback performance budget exceeded")
   g.parts = {}; for i = 1, 512 do g.parts[i] = i + 512 end
+  app.preview_adopt(row.id, "Large setup"); app.confirm_adopt()
   denied(function() app.preview(row.id, preset) end, "64 part actions")
   assert(app.ledger.pending == false and #g.actions == 64)
 end)
@@ -330,6 +339,191 @@ test("missing local module refuses shared-library fallback before requiring anyt
   local env = {vh = g.vh, type = type, ipairs = ipairs, error = error, require = function() called = true; error("untrusted shared module") end}
   denied(function() assert(load(raw, "incomplete-main", "t", env))() end, "install incomplete")
   assert(not called and #g.actions == 0 and g.files[core.PRIMARY] == nil)
+end)
+test("per-vehicle preferred loadout and undo survive reload but require a fresh binding", function()
+  local app, g, id, preset = setup(); app.preview(id, preset); app.confirm()
+  local first = app.profile(id).checkpoints[1].id
+  local reloaded = new(g)
+  assert(not reloaded.binding and reloaded.profile(id).preferred_preset_id == preset)
+  denied(reloaded.preview_undo, "Bind")
+  reloaded.bind(id); reloaded.preview_undo(); assert(reloaded.confirm() == "applied")
+  equal(g.parts, {102, 103}); assert(reloaded.profile(id).last_operation == false)
+  assert(reloaded.profile(id).checkpoints[1].id == first)
+  local again = new(g); again.bind(id); denied(again.preview_undo, "No verified persisted")
+end)
+test("final durable-undo capacity is checked before any native edit", function()
+  local app, g, id, preset = setup(); app.preview(id, preset)
+  local validate, before = schema.ledger, g.files[core.PRIMARY]
+  schema.ledger = function(value)
+    if value.pending == false and value.profiles[1].last_operation ~= false then error("fixture final evidence capacity", 0) end
+    return validate(value)
+  end
+  local ok, err = pcall(function()
+    denied(app.confirm, "final evidence capacity")
+    assert(#g.actions == 0 and app.ledger.pending == false and g.files[core.PRIMARY] == before)
+  end)
+  schema.ledger = validate; assert(ok, err)
+end)
+test("game-side changes are diffed and block apply and restore before journaling", function()
+  local app, g, id, preset = setup(); local before = g.files[core.PRIMARY]
+  g.parts = {102, 999}
+  local assessment = app.assess(id)
+  assert(assessment.status == "conflict" and #assessment.missing == 1 and #assessment.extra == 1)
+  denied(function() app.preview(id, preset) end, "differs from Garage")
+  denied(function() app.preview_restore(id, app.profile(id).checkpoints[1].id) end, "differs from Garage")
+  assert(#g.actions == 0 and g.files[core.PRIMARY] == before and app.ledger.pending == false)
+  local pinned = app.profile(id).checkpoints[1]
+  app.preview_adopt(id, "Bought new parts"); app.confirm_adopt()
+  equal(app.profile(id).checkpoints[1], pinned)
+  equal(app.profile(id).expected_parts, {"0x00000066", "0x000003E7"})
+  app.preview(id, preset); app.confirm(); equal(g.parts, {102, 101})
+end)
+test("restore-point adoption expires and rejects car or ledger changes without native writes", function()
+  local app, g, id = setup()
+  app.preview_adopt(id, "Late"); g.ticks = g.ticks + 15001
+  denied(app.confirm_adopt, "expired")
+  app.preview_adopt(id, "Changed car"); g.parts = {111}
+  denied(app.confirm_adopt, "Car changed")
+  app.preview_adopt(id, "Changed ledger"); app.edit(id, "notes", "new note")
+  denied(app.confirm_adopt, "Review")
+  assert(#g.actions == 0)
+end)
+test("pinned baseline restore survives restart and can itself be undone after another restart", function()
+  local app, g, id = setup(); local baseline = app.profile(id).checkpoints[1]
+  app.preview_restore(id, baseline.id); assert(app.confirm() == "applied")
+  equal(g.parts, {102, 101})
+  local reloaded = new(g); reloaded.bind(id); reloaded.preview_undo(); reloaded.confirm()
+  equal(g.parts, {102, 103})
+  local persisted = new(g); assert(persisted.profile(id).last_operation == false)
+end)
+test("checkpoint retention preserves first baseline and newest seven points", function()
+  local app, g, id = setup(); local baseline = app.profile(id).checkpoints[1].id
+  for i = 1, 12 do g.parts = {200 + i}; app.preview_adopt(id, "Point " .. i); app.confirm_adopt() end
+  local points = app.profile(id).checkpoints
+  assert(#points == 8 and points[1].id == baseline and points[2].name == "Point 6" and points[8].name == "Point 12")
+  local reloaded = new(g); equal(reloaded.profile(id).checkpoints, points)
+end)
+test("another same-model vehicle cannot evict this vehicle's durable undo with global receipts", function()
+  local app, g, id, preset = setup(); app.preview(id, preset); app.confirm()
+  local original_op = app.profile(id).last_operation.id
+  g.car = {}; g.parts = {201}
+  local other = app.capture("Another same-model car"); app.edit(other.id, "state", "owned"); app.bind(other.id)
+  app.capture_preset(other.id, "A"); local a = app.record(other.id).presets[1].id
+  g.parts = {202}; app.preview_adopt(other.id, "B"); app.confirm_adopt(); app.capture_preset(other.id, "B")
+  local b = app.record(other.id).presets[2].id
+  for i = 1, 18 do app.preview(other.id, i % 2 == 1 and a or b); app.confirm() end
+  assert(#app.ledger.receipts == 16)
+  for _, receipt in ipairs(app.ledger.receipts) do assert(receipt.operation.id ~= original_op) end
+  assert(app.profile(id).last_operation.id == original_op)
+  g.car = {}; g.parts = {101, 102}
+  local reloaded = new(g); reloaded.bind(id); reloaded.preview_undo(); reloaded.confirm()
+  equal(g.parts, {102, 103})
+  equal(reloaded.profile(other.id).expected_parts, {"0x000000CA"})
+end)
+test("definition import cannot confer local verified state or replace local recovery evidence", function()
+  local app, g, id, preset = setup(); app.preview(id, preset); app.confirm()
+  local saved = app.profile(id).checkpoints
+  local raw = json.decode(app.export()); raw.records[1].notes = "Incoming description"
+  local incoming = json.encode(raw)
+  app.import_preview(incoming); app.import_decision(id, "replace"); app.import_confirm(incoming)
+  equal(app.profile(id).checkpoints, saved)
+  assert(app.profile(id).expected_parts == false and app.profile(id).last_operation == false)
+  app.bind(id); denied(function() app.preview_restore(id, saved[1].id) end, "no verified current state")
+  app.preview_adopt(id, "Current verified car"); app.confirm_adopt()
+  assert(app.assess(id).status == "matched")
+  local exported = json.decode(app.export()); assert(exported.profiles == nil and exported.records[1].checkpoints == nil)
+end)
+test("new imported records are unverified and same-UUID model replacement is refused", function()
+  local app, g, id = setup(); local document = json.decode(app.export())
+  document.records[1].id = g.id(); document.records[1].name = "Imported car"
+  local raw = json.encode(document); app.import_preview(raw); app.import_confirm(raw)
+  local imported = app.profile(document.records[1].id)
+  assert(imported.expected_parts == false and imported.checkpoints[1].kind == "import")
+  document.records[1].id = id; document.records[1].model = "0x0000000000000001"; raw = json.encode(document)
+  local before = g.files[core.PRIMARY]; app.import_preview(raw); app.import_decision(id, "replace")
+  denied(function() app.import_confirm(raw) end, "distinct vehicle UUID")
+  assert(g.files[core.PRIMARY] == before and #g.actions == 0)
+end)
+local function legacy(g, app)
+  local value = json.copy(app.ledger); value.version, value.profiles = 1, nil
+  schema.ledger(value); local raw = json.encode(value); g.files[core.PRIMARY] = raw
+  return raw
+end
+test("v1 upgrade is explicit, backed up, identity-preserving and retains applied undo evidence", function()
+  local app, g, id, preset = setup(); app.preview(id, preset); app.confirm()
+  local raw, actions = legacy(g, app), #g.actions
+  local old = new(g); assert(old.ledger.version == 1 and g.files[core.PRIMARY] == raw)
+  denied(function() old.capture("No implicit migration") end, "upgrade")
+  local result = old.preview_upgrade(); assert(result.records == 1 and not result.pending)
+  old.confirm_upgrade(); assert(old.ledger.version == 2 and old.record(id).id == id and not old.authorized)
+  local retained = false
+  for name, bytes in pairs(g.files) do if name:find("garage-preupgrade-", 1, true) == 1 and bytes == raw then retained = true end end
+  assert(retained and #g.actions == actions)
+  old.authorize(true); old.bind(id); old.preview_undo(); old.confirm(); equal(g.parts, {102, 103})
+end)
+test("v1 definitions without operation evidence do not gain trusted current state by upgrading", function()
+  local app, g, id = setup(); legacy(g, app)
+  local old = new(g); old.preview_upgrade(); old.confirm_upgrade()
+  assert(old.profile(id).expected_parts == false)
+  old.authorize(true); old.bind(id)
+  denied(function() old.preview_restore(id, old.profile(id).checkpoints[1].id) end, "no verified current state")
+  assert(#g.actions == 0)
+end)
+test("v1 upgrade refuses changed file and failed retained-copy readback without overwriting it", function()
+  local app, g = setup(); local raw = legacy(g, app); local old = new(g)
+  old.preview_upgrade(); g.files[core.PRIMARY] = raw .. " "
+  denied(old.confirm_upgrade, "changed since upgrade")
+  assert(g.files[core.PRIMARY] == raw .. " " and #g.actions == 0)
+  g.files[core.PRIMARY] = raw; old = new(g); old.preview_upgrade()
+  g.write_hook = function(name) return name:find("garage-preupgrade-", 1, true) ~= 1 end
+  denied(old.confirm_upgrade, "storage locked")
+  assert(g.files[core.PRIMARY] == raw and old.fault and #g.actions == 0)
+end)
+test("upgrade retains pending operations and recovery only acknowledges a known observed outcome", function()
+  local app, g, id, preset = setup(); app.preview(id, preset)
+  g.after_mutate = function() g.online = true end; denied(app.confirm)
+  local pending = json.copy(app.ledger.pending); legacy(g, app)
+  g.online, g.after_mutate = false, nil
+  local old = new(g); assert(old.preview_upgrade().pending); local actions = #g.actions
+  old.confirm_upgrade(); equal(old.ledger.pending, pending)
+  old.authorize(true); g.parts = {101, 102}; old.preview_recovery(); old.confirm_recovery()
+  assert(old.ledger.pending == false and old.profile(id).last_operation == false and #g.actions == actions)
+  equal(old.profile(id).expected_parts, pending.desired)
+end)
+test("unknown or logically inconsistent restore ledgers lock without resetting data", function()
+  local app, g = setup(); local value = json.copy(app.ledger)
+  value.version = 99; local raw = json.encode(value); g.files[core.PRIMARY] = raw
+  local locked = core.new(boundary.new(g.vh)); assert(locked.fault and g.files[core.PRIMARY] == raw)
+  value = json.copy(app.ledger); value.profiles[1].record_id = g.id(); raw = json.encode(value); g.files[core.PRIMARY] = raw
+  locked = core.new(boundary.new(g.vh)); assert(locked.fault and g.files[core.PRIMARY] == raw)
+end)
+test("restoring an older v1 backup requires explicit upgrade again", function()
+  local app, g = setup(); local raw = legacy(g, app)
+  g.files[core.BACKUP], g.files[core.PRIMARY] = raw, "corrupt"
+  local locked = core.new(boundary.new(g.vh)); assert(locked.fault)
+  locked.preview_backup(); locked.restore_backup(); assert(locked.ledger.version == 1)
+  denied(function() locked.capture("Blocked") end, "upgrade")
+  locked.preview_upgrade(); locked.confirm_upgrade(); assert(locked.ledger.version == 2 and #g.actions == 0)
+end)
+test("real user menu upgrades legacy data and restores a pinned baseline after reloading", function()
+  local app, g, id = setup(); legacy(g, app); _G.vh = g.vh
+  local user = dofile("gameplay/leonida-garage/main.lua")
+  g.invoke("Leonida Garage", "Export collection file")
+  assert(json.decode(g.files["garage-export.json"]).records[1].id == id and user.ledger.version == 1)
+  g.invoke("Leonida Garage", "Review sidecar upgrade"); g.invoke("Part change review", "Confirm sidecar upgrade")
+  assert(user.ledger.version == 2 and #g.actions == 0)
+  g.invoke("Leonida Garage", "Authorized offline use this session", true)
+  g.invoke("Collection", "Synthetic roadster [owned] " .. id:sub(-8)); g.invoke("Vehicle", "Bind to current car")
+  -- Legacy baseline differs from the last shop state; explicitly review/accept current.
+  g.text = "Shop state"; g.invoke("Vehicle", "Save current restore point"); g.invoke("Part change review", "Confirm current restore point")
+  local baseline = user.profile(id).checkpoints[1]
+  g.invoke("Vehicle restore points", "Baseline: " .. baseline.name .. " " .. baseline.id:sub(-6))
+  g.invoke("Part change review", "Confirm part change"); assert(#g.actions == 2)
+  local reloaded = dofile("gameplay/leonida-garage/main.lua")
+  g.invoke("Leonida Garage", "Authorized offline use this session", true)
+  g.invoke("Collection", "Synthetic roadster [owned] " .. id:sub(-8)); g.invoke("Vehicle", "Bind to current car")
+  g.invoke("Vehicle", "Preview undo last change"); g.invoke("Part change review", "Confirm part change")
+  equal(g.parts, {102, 103}); assert(reloaded.profile(id).last_operation == false)
 end)
 if arg[1] == "--emit" then
   local app = setup()

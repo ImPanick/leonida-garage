@@ -9,6 +9,7 @@ dist/** export-ignore
 garage-ledger.json export-ignore
 garage-backup.json export-ignore
 garage-quarantine-*.json export-ignore
+garage-preupgrade-*.json export-ignore
 garage-export.json export-ignore
 garage-import.json export-ignore
 store.json* export-ignore

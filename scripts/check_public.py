@@ -18,7 +18,7 @@ def validate(name: str, data: bytes, mode: str = "100644") -> None:
         raise ValueError(f"Not a public source path: {name}")
     if any(part.startswith((".development", ".env", "__pycache__")) for part in path.parts):
         raise ValueError(f"Private/generated path: {name}")
-    if path.name.lower().startswith(("garage-ledger", "garage-backup", "garage-quarantine", "garage-export", "garage-import", "store.json")):
+    if path.name.lower().startswith(("garage-ledger", "garage-backup", "garage-quarantine", "garage-preupgrade", "garage-export", "garage-import", "store.json")):
         raise ValueError(f"Private gameplay sidecar file: {name}")
     if path.parts[0] == "gameplay" and name not in GAMEPLAY:
         raise ValueError(f"Not an original gameplay module: {name}")

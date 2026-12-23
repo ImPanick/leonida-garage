@@ -56,11 +56,11 @@ jobs:
       - name: Build wheel without build-time network resolution
         run: python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
       - name: Offline install, reinstall, uninstall and retained data
-        run: python scripts/package_smoke.py --wheel dist/leonida_garage-0.3.0-py3-none-any.whl
+        run: python scripts/package_smoke.py --wheel dist/leonida_garage-0.4.0-py3-none-any.whl
       - name: Build and verify clean source archive
         run: |
           python scripts/build_public.py
-          python scripts/verify_source.py --archive dist/leonida-garage-0.3.0-source.zip
+          python scripts/verify_source.py --archive dist/leonida-garage-0.4.0-source.zip
 
   gameplay:
     name: ViceHook 0.16 Lua boundary fixtures and package
@@ -88,9 +88,9 @@ jobs:
         run: |
           export GARAGE_LUA="$RUNNER_TEMP/garage-lua/lua-5.4.7/src/lua"
           python scripts/build_gameplay.py
-          python scripts/verify_gameplay.py --archive dist/leonida-garage-0.3.0-vicehook.zip
+          python scripts/verify_gameplay.py --archive dist/leonida-garage-0.4.0-vicehook.zip
           python scripts/build_public.py
-          python scripts/verify_source.py --archive dist/leonida-garage-0.3.0-source.zip
+          python scripts/verify_source.py --archive dist/leonida-garage-0.4.0-source.zip
 
   browser:
     name: Synthetic browser workflows

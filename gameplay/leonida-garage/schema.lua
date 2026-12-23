@@ -1,6 +1,6 @@
 -- Original sidecar/exchange validation. All stored keys are strings, never entity handles.
 local json = require("codec")
-local M = { RECORDS = 128, PRESETS = 12, PARTS = 512, RECEIPTS = 16, CHANGES = 64 }
+local M = { RECORDS = 128, PRESETS = 12, PARTS = 512, RECEIPTS = 16, CHANGES = 64, CHECKPOINTS = 8 }
 local function need(ok, message) if not ok then error("Garage data: " .. message, 0) end end
 local function keys(t, allowed)
   need(type(t) == "table" and json.kind(t) ~= "array", "object required")
@@ -70,11 +70,34 @@ function M.operation(op)
   keys(op, {"id", "record_id", "preset_id", "model", "original", "desired", "created_at", "kind"})
   M.uuid(op.id); M.uuid(op.record_id); M.uuid(op.preset_id); M.hex(op.model)
   M.parts(op.original); M.parts(op.desired); timestamp(op.created_at)
-  need(op.kind == "apply" or op.kind == "undo", "operation kind")
+  need(op.kind == "apply" or op.kind == "undo" or op.kind == "restore", "operation kind")
+end
+function M.profile(p)
+  keys(p, {"record_id", "model", "expected_parts", "checkpoints", "last_operation", "preferred_preset_id"})
+  M.uuid(p.record_id); M.hex(p.model)
+  if p.expected_parts ~= false then M.parts(p.expected_parts) end
+  if p.last_operation ~= false then
+    M.operation(p.last_operation)
+    need(p.last_operation.record_id == p.record_id and p.last_operation.model == p.model, "operation/profile mismatch")
+    need(p.last_operation.kind ~= "undo" and p.expected_parts ~= false and json.encode(p.last_operation.desired) == json.encode(p.expected_parts), "undo expectation mismatch")
+  end
+  if p.preferred_preset_id ~= false then M.uuid(p.preferred_preset_id) end
+  list(p.checkpoints, M.CHECKPOINTS); need(#p.checkpoints >= 1, "a baseline checkpoint is required")
+  local ids = {}
+  for _, point in ipairs(p.checkpoints) do
+    keys(point, {"id", "name", "created_at", "parts", "kind"})
+    M.uuid(point.id); text(point.name, 40); timestamp(point.created_at); M.parts(point.parts)
+    need(not ids[point.id], "duplicate checkpoint"); ids[point.id] = true
+    need(point.kind == "captured" or point.kind == "legacy" or point.kind == "import" or point.kind == "adopted" or point.kind == "before_apply" or point.kind == "before_restore" or point.kind == "before_undo", "checkpoint kind")
+  end
+  return p
 end
 function M.ledger(v)
-  keys(v, {"format", "version", "profile_id", "generation", "records", "pending", "receipts"})
-  need(v.format == "leonida-garage-sidecar" and v.version == 1, "unsupported ledger version")
+  need(type(v) == "table" and (v.version == 1 or v.version == 2), "unsupported ledger version")
+  local fields = {"format", "version", "profile_id", "generation", "records", "pending", "receipts"}
+  if v.version == 2 then fields[#fields + 1] = "profiles" end
+  keys(v, fields)
+  need(v.format == "leonida-garage-sidecar", "unsupported ledger format")
   M.uuid(v.profile_id); M.integer(v.generation, 0, 2147483646); records(v.records)
   if v.pending ~= false then M.operation(v.pending) end
   list(v.receipts, M.RECEIPTS)
@@ -85,6 +108,31 @@ function M.ledger(v)
     need(receipt.status == "applied" or receipt.status == "rolled_back" or receipt.status == "reconciled_original" or receipt.status == "reconciled_target", "receipt status")
   end
   if v.pending ~= false then need(not ids[v.pending.id], "pending receipt collision") end
+  if v.version == 2 then
+    list(v.profiles, M.RECORDS)
+    local rows, profiles = {}, {}
+    for _, row in ipairs(v.records) do rows[row.id] = row end
+    for _, p in ipairs(v.profiles) do
+      M.profile(p); local row = rows[p.record_id]
+      need(row and row.model == p.model and not profiles[p.record_id], "missing/duplicate/mismatched vehicle profile")
+      profiles[p.record_id] = p
+      if p.preferred_preset_id ~= false then
+        local found = false
+        for _, preset in ipairs(row.presets) do if preset.id == p.preferred_preset_id then found = true end end
+        need(found, "preferred preset no longer exists")
+      end
+      for _, point in ipairs(p.checkpoints) do
+        need(not ids[point.id] and not rows[point.id] and (v.pending == false or point.id ~= v.pending.id) and (p.last_operation == false or point.id ~= p.last_operation.id), "checkpoint identity collision")
+        ids[point.id] = true
+      end
+    end
+    for id in pairs(rows) do need(profiles[id], "vehicle profile missing") end
+    if v.pending ~= false then
+      local p = profiles[v.pending.record_id]
+      need(p and p.model == v.pending.model, "pending operation has no matching vehicle profile")
+      need(p.expected_parts ~= false and json.encode(p.expected_parts) == json.encode(v.pending.original), "pending operation expectation mismatch")
+    end
+  end
   json.encode(v)
   return v
 end

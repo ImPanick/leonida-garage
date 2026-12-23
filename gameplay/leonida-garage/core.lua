@@ -17,8 +17,9 @@ local function diff(before, after)
 end
 function M.new(host)
   local app = {host = host, authorized = false, binding = false, review = false, undo = false, recovery = false, import_review = false, backup_review = false}
-  local function fresh_id()
+  local function fresh_id(excluded)
     local used = {}
+    if excluded then used[excluded] = true end
     if app.ledger then
       used[app.ledger.profile_id] = true
       for _, row in ipairs(app.ledger.records) do
@@ -27,6 +28,10 @@ function M.new(host)
       end
       for _, r in ipairs(app.ledger.receipts) do used[r.operation.id] = true end
       if app.ledger.pending ~= false then used[app.ledger.pending.id] = true end
+      for _, p in ipairs(app.ledger.profiles or {}) do
+        for _, point in ipairs(p.checkpoints) do used[point.id] = true end
+        if p.last_operation ~= false then used[p.last_operation.id] = true end
+      end
     end
     for _ = 1, 16 do local id = schema.uuid(host.id()); if not used[id] then return id end end
     error("Could not allocate a distinct local UUID", 0)
@@ -40,7 +45,7 @@ function M.new(host)
     local raw = host.read(PRIMARY)
     if raw == nil then
       need(host.read(BACKUP) == nil, "Ledger missing but backup exists; review recovery first")
-      local ledger = {format = "leonida-garage-sidecar", version = 1, profile_id = schema.uuid(host.id()), generation = 0, records = {}, pending = false, receipts = {}}
+      local ledger = {format = "leonida-garage-sidecar", version = 2, profile_id = schema.uuid(host.id()), generation = 0, records = {}, pending = false, receipts = {}, profiles = {}}
       schema.ledger(ledger); raw = json.encode(ledger); write_verified(PRIMARY, raw)
       return ledger
     end
@@ -51,13 +56,15 @@ function M.new(host)
   function app.invalidate()
     app.binding, app.review, app.undo, app.recovery = false, false, false, false
     app.backup_review = false
+    app.adopt_review, app.upgrade_review = false, false
   end
   function app.authorize(on)
     app.authorized = on == true
     app.invalidate()
   end
-  local function available(allow_pending)
+  local function available(allow_pending, allow_legacy)
     need(not app.fault and app.ledger, "Ledger is locked: " .. tostring(app.fault or "unavailable"))
+    need(allow_legacy or app.ledger.version == 2, "Review and upgrade the v1 sidecar before making changes")
     need(allow_pending or app.ledger.pending == false, "Pending outcome requires explicit recovery review")
   end
   local function context()
@@ -79,7 +86,7 @@ function M.new(host)
       error("Storage is locked: " .. tostring(err), 0)
     end
     app.ledger = next
-    app.review, app.import_review, app.recovery, app.backup_review = false, false, false, false
+    app.review, app.import_review, app.recovery, app.backup_review, app.adopt_review, app.upgrade_review = false, false, false, false, false, false
   end
   local function changed()
     available()
@@ -90,6 +97,25 @@ function M.new(host)
   local function find(id, ledger)
     for _, row in ipairs((ledger or app.ledger).records) do if row.id == id then return row end end
     error("Record no longer exists", 0)
+  end
+  local function profile(id, ledger)
+    for _, p in ipairs((ledger or app.ledger).profiles) do if p.record_id == id then return p end end
+    error("Vehicle restore profile is missing", 0)
+  end
+  local function point(parts, name, kind, excluded)
+    return {id = fresh_id(excluded), name = name, created_at = host.now(), parts = json.copy(parts), kind = kind}
+  end
+  local function add_point(p, value)
+    p.checkpoints[#p.checkpoints + 1] = value
+    -- Keep the first captured/imported baseline pinned, plus seven recent states.
+    while #p.checkpoints > schema.CHECKPOINTS do table.remove(p.checkpoints, 2) end
+  end
+  local function make_profile(row, kind)
+    local value = {record_id = row.id, model = row.model, expected_parts = json.copy(row.parts),
+      checkpoints = {point(row.parts, kind == "import" and "Imported definition" or kind == "legacy" and "Original v1 definition" or "Original captured setup", kind, row.id)},
+      last_operation = false, preferred_preset_id = false}
+    if kind == "import" or kind == "legacy" then value.expected_parts = false end
+    return value
   end
   local function update(id, fn)
     local next = changed(); local row = find(id, next)
@@ -104,10 +130,12 @@ function M.new(host)
     local row = {id = fresh_id(), origin_profile_id = next.profile_id, revision = 1, name = name, notes = "", model = current.model,
       state = "observed", favorite = false, captured_at = host.now(), updated_at = host.now(), parts = current.parts, presets = {}}
     next.records[#next.records + 1] = row
+    next.profiles[#next.profiles + 1] = make_profile(row, "captured")
     store(next); app.invalidate()
     return json.copy(row)
   end
-  function app.record(id) available(true); return json.copy(find(id)) end
+  function app.record(id) available(true, true); return json.copy(find(id)) end
+  function app.profile(id) available(true); return json.copy(profile(id)) end
   function app.edit(id, field, value)
     need(field == "name" or field == "notes" or field == "state" or field == "favorite", "Unsupported record edit")
     return update(id, function(row) row[field] = value end)
@@ -127,6 +155,31 @@ function M.new(host)
     need(find(id).model == current.model, "Model changed")
     return current
   end
+  local function expected(id, current)
+    local p = profile(id)
+    need(p.expected_parts ~= false, "Definition has no verified current state; save a reviewed current-car restore point before applying")
+    need(equal(p.expected_parts, current.parts), "Current car differs from Garage's last verified state; review current changes and save a restore point first")
+  end
+  function app.assess(id)
+    local current, p = bound(id), profile(id)
+    local remove, add = diff(p.expected_parts == false and {} or p.expected_parts, current.parts)
+    return {status = p.expected_parts == false and "unverified" or equal(p.expected_parts, current.parts) and "matched" or "conflict",
+      missing = remove, extra = add, current_parts = current.parts}
+  end
+  function app.prefer(id, preset_id)
+    available(); local row = find(id)
+    local found = preset_id == false
+    for _, preset in ipairs(row.presets) do if preset.id == preset_id then found = true end end
+    need(found, "Preferred loadout no longer exists")
+    local next = changed(); profile(id, next).preferred_preset_id = preset_id; store(next)
+  end
+  function app.preview_adopt(id, name)
+    app.review, app.adopt_review = false, false
+    schema.text(name, 40)
+    local current = bound(id)
+    app.adopt_review = {record_id = id, name = name, context = current, generation = app.ledger.generation, tick = host.tick()}
+    return app.assess(id)
+  end
   function app.capture_preset(id, name)
     schema.text(name, 40)
     local current = bound(id)
@@ -137,8 +190,10 @@ function M.new(host)
     end)
   end
   local function review(id, preset_id, desired, kind)
+    app.review, app.adopt_review = false, false
     need(find(id).state == "owned", "Set the manual collection state to owned before applying parts")
     local current = bound(id)
+    expected(id, current)
     local remove, add = diff(current.parts, desired)
     need(#remove + #add > 0, "The current parts already match")
     need(#remove + #add <= schema.CHANGES, "Review exceeds 64 part actions; use a closer setup or change fewer parts")
@@ -152,21 +207,47 @@ function M.new(host)
     error("Preset no longer exists", 0)
   end
   function app.preview_undo()
-    available(); need(app.undo, "No verified session change is available to undo")
-    local last, current = app.undo, bound(app.undo.record_id)
-    need(same_context(current, last.context) and equal(current.parts, last.desired), "Car changed after apply; undo is blocked")
+    available(); need(app.binding, "Bind the intended current car before reviewing undo")
+    local last = profile(app.binding.record_id).last_operation
+    need(last ~= false, "No verified persisted change is available to undo")
+    local current = bound(last.record_id)
+    need(equal(current.parts, last.desired), "Car changed after apply; undo is blocked")
     return review(last.record_id, last.preset_id, last.original, "undo")
+  end
+  function app.preview_restore(id, point_id)
+    available()
+    for _, saved in ipairs(profile(id).checkpoints) do
+      if saved.id == point_id then return review(id, point_id, saved.parts, "restore") end
+    end
+    error("Restore point no longer exists", 0)
   end
   local function recent(r)
     local tick = host.tick()
     need(tick >= r.tick and tick - r.tick <= 15000, "Review expired; preview again")
     need(r.generation == app.ledger.generation, "Ledger changed; preview again")
   end
+  function app.confirm_adopt()
+    available(); local r = app.adopt_review
+    need(r, "Review a current-car restore point first"); app.adopt_review = false
+    recent(r); local current = bound(r.record_id)
+    need(same_context(current, r.context) and equal(current.parts, r.context.parts), "Car changed during restore-point review")
+    local next = changed(); local p = profile(r.record_id, next)
+    add_point(p, point(current.parts, r.name, "adopted"))
+    p.expected_parts, p.last_operation = json.copy(current.parts), false
+    store(next); app.undo = false
+    return "Saved current restore point; car parts unchanged"
+  end
   local function with_receipt(ledger, op, status)
     local next = json.copy(ledger)
     next.generation = next.generation + 1; next.pending = false
     next.receipts[#next.receipts + 1] = {operation = op, status = status, at = host.now()}
     while #next.receipts > schema.RECEIPTS do table.remove(next.receipts, 1) end
+    local p = profile(op.record_id, next)
+    p.expected_parts = json.copy((status == "applied" or status == "reconciled_target") and op.desired or op.original)
+    if status == "applied" then
+      if op.kind == "undo" then p.last_operation = false else p.last_operation = json.copy(op) end
+      if op.kind == "apply" then p.preferred_preset_id = op.preset_id end
+    elseif status ~= "rolled_back" then p.last_operation = false end
     return schema.ledger(next)
   end
   local function finish(op, status)
@@ -210,18 +291,20 @@ function M.new(host)
     need(r, "Preview a change first"); app.review = false
     recent(r)
     local current = bound(r.record_id)
+    expected(r.record_id, current)
     need(same_context(current, r.context) and equal(current.parts, r.original), "Car changed since preview")
     local op = {id = r.id, record_id = r.record_id, preset_id = r.preset_id, model = current.model,
       original = r.original, desired = r.desired, created_at = host.now(), kind = r.kind}
     local next = changed(); next.pending = op
-    -- Reserve room/revision range for the largest recovery receipt before editing.
-    with_receipt(next, op, "reconciled_original")
+    add_point(profile(op.record_id, next), point(op.original, "Before " .. op.kind, "before_" .. op.kind, op.id))
+    -- Final outcomes differ in expected parts and retained undo evidence. Every
+    -- possible receipt/profile must fit before the first native action.
+    for _, status in ipairs({"applied", "rolled_back", "reconciled_original", "reconciled_target"}) do with_receipt(next, op, status) end
     app.undo = false
     store(next) -- exact durable journal readback precedes every native mutation
     local success, predictable, reached, reason = execute(current, op.original, op.desired)
     if success then
       finish(op, "applied")
-      if op.kind == "apply" then app.undo = {record_id = op.record_id, preset_id = op.preset_id, context = current, original = op.original, desired = op.desired} end
       return "applied"
     end
     if predictable then
@@ -258,6 +341,54 @@ function M.new(host)
     app.backup_review = {backup = backup, primary = host.read(PRIMARY)}
     return {generation = ledger.generation, records = #ledger.records, pending = ledger.pending ~= false}
   end
+  function app.preview_upgrade()
+    available(true, true); need(app.ledger.version == 1, "Sidecar is already current")
+    local raw = host.read(PRIMARY)
+    local old = schema.ledger(json.decode(raw))
+    need(old.version == 1 and equal(old, app.ledger), "Sidecar changed; reload before upgrading")
+    local next = json.copy(old)
+    next.version, next.generation, next.profiles = 2, next.generation + 1, {}
+    for _, row in ipairs(next.records) do next.profiles[#next.profiles + 1] = make_profile(row, "legacy") end
+    for _, receipt in ipairs(next.receipts) do
+      local op = receipt.operation
+      local p
+      for _, candidate in ipairs(next.profiles) do if candidate.record_id == op.record_id and candidate.model == op.model then p = candidate end end
+      if p then
+        p.expected_parts = json.copy((receipt.status == "applied" or receipt.status == "reconciled_target") and op.desired or op.original)
+        if receipt.status == "applied" then
+          add_point(p, point(op.original, "Before legacy " .. op.kind, "before_" .. op.kind, op.id))
+          if op.kind == "undo" then p.last_operation = false else p.last_operation = json.copy(op) end
+        elseif receipt.status ~= "rolled_back" then p.last_operation = false end
+        if p.last_operation ~= false and not equal(p.last_operation.desired, p.expected_parts) then p.last_operation = false end
+      end
+    end
+    if next.pending ~= false then
+      local p = profile(next.pending.record_id, next)
+      need(p.model == next.pending.model, "Pending operation model mismatch")
+      p.expected_parts = json.copy(next.pending.original)
+      if p.last_operation ~= false and not equal(p.last_operation.desired, p.expected_parts) then p.last_operation = false end
+    end
+    schema.ledger(next)
+    app.upgrade_review = {raw = raw, next = next}
+    return {records = #next.records, pending = next.pending ~= false, version = 2}
+  end
+  function app.confirm_upgrade()
+    available(true, true); local r = app.upgrade_review; app.upgrade_review = false
+    need(r and app.ledger.version == 1, "Preview the v1 upgrade first")
+    need(host.read(PRIMARY) == r.raw, "Sidecar changed since upgrade preview")
+    schema.ledger(r.next)
+    local retained = "garage-preupgrade-" .. fresh_id() .. ".json"
+    app.authorized = false; app.invalidate()
+    local saved, err = pcall(function()
+      need(host.read(retained) == nil, "Pre-upgrade copy already exists")
+      write_verified(retained, r.raw)
+      write_verified(BACKUP, r.raw)
+      write_verified(PRIMARY, json.encode(r.next))
+    end)
+    if not saved then app.fault = tostring(err); error("Upgrade storage locked: " .. tostring(err), 0) end
+    app.ledger = r.next
+    return "Upgraded sidecar; original retained in " .. retained
+  end
   function app.restore_backup()
     -- This is an explicit file recovery only. It never calls a game function.
     local r = app.backup_review; app.backup_review = false
@@ -281,7 +412,7 @@ function M.new(host)
     return damaged and "Backup restored; prior ledger retained in " .. quarantine or "Backup restored into the missing ledger path"
   end
   function app.export()
-    available(true)
+    available(true, true)
     return json.encode(schema.exchange({format = "leonida-garage-gameplay", version = 1, profile_id = app.ledger.profile_id,
       exported_at = host.now(), records = json.copy(app.ledger.records)}))
   end
@@ -330,9 +461,15 @@ function M.new(host)
         local imported = json.copy(row); local i = local_ids[row.id]
         if i then
           need(decision == "replace", "Conflict requires explicit replacement")
+          need(imported.model == next.records[i].model, "A different model needs a distinct vehicle UUID")
           imported.revision = math.max(next.records[i].revision, imported.revision) + 1
           imported.updated_at = host.now(); next.records[i] = imported
-        else need(decision == "add", "New record requires add"); next.records[#next.records + 1] = imported end
+          local p = profile(row.id, next)
+          p.expected_parts, p.last_operation, p.preferred_preset_id = false, false, false
+        else
+          need(decision == "add", "New record requires add"); next.records[#next.records + 1] = imported
+          next.profiles[#next.profiles + 1] = make_profile(imported, "import")
+        end
         count = count + 1
       end
     end

@@ -1,4 +1,4 @@
--- Leonida Garage 0.3.0. Original MIT code, ImPanick.
+-- Leonida Garage 0.4.0. Original MIT code, ImPanick.
 if type(vh) ~= "table" or type(vh.page) ~= "function" or type(vh.read_file) ~= "function" then
   error("Leonida Garage needs ViceHook 0.16.0 with ViceMenu pages", 0)
 end
@@ -13,6 +13,7 @@ local app = core.new(boundary.new(vh))
 local main = vh.page("Leonida Garage") -- first page is linked under ViceMenu > Lua mods
 local records, detail, presets = vh.page("Collection"), vh.page("Vehicle"), vh.page("Loadouts")
 local review_page, import_page = vh.page("Part change review"), vh.page("Import review")
+local restore_page = vh.page("Vehicle restore points")
 local selected, refresh
 local function notify(message) if type(vh.notify) == "function" then vh.notify("Garage: " .. message) end end
 local function run(fn)
@@ -28,6 +29,12 @@ local function ask(label, initial, fn)
     if text ~= "" then return fn(text) end
   end))
 end
+local function export_definitions()
+  local raw = app.export()
+  vh.write_file("garage-export.json", raw)
+  if vh.read_file("garage-export.json") ~= raw then error("Export readback failed", 0) end
+  return "Wrote garage-export.json in this mod folder"
+end
 local function show_preview(result)
   review_page:clear()
   review_page:info("Confirm within 15 seconds while the car is unchanged.")
@@ -38,10 +45,20 @@ local function show_preview(result)
   review_page:open()
 end
 refresh = function()
-  main:clear(); records:clear(); detail:clear(); presets:clear()
-  main:info("Experimental 0.3.0 | ViceHook 0.16.0 + ViceMenu")
+  main:clear(); records:clear(); detail:clear(); presets:clear(); restore_page:clear()
+  main:info("Experimental 0.4.0 | ViceHook 0.16.0 + ViceMenu")
   main:toggle("Authorized offline use this session", app.authorized, run(function(on) app.authorize(on) end))
   if app.fault then main:info("Storage/API locked: " .. app.fault)
+  elseif app.ledger.version == 1 then
+    main:info("Version 1 sidecar requires a reviewed upgrade; original will be retained.")
+    action(main, "Export collection file", export_definitions)
+    action(main, "Review sidecar upgrade", function()
+      local result = app.preview_upgrade()
+      review_page:clear(); review_page:info("Upgrade " .. result.records .. " vehicles to per-vehicle restore profiles. Pending: " .. tostring(result.pending))
+      review_page:info("Retain a distinct original copy. This changes sidecar data only.")
+      action(review_page, "Confirm sidecar upgrade", function() return app.confirm_upgrade() end)
+      review_page:open()
+    end)
   else
     main:info(#app.ledger.records .. "/128 records | sidecar only")
     if app.ledger.pending ~= false then main:info("Pending operation: inspect recovery before more changes") end
@@ -49,12 +66,7 @@ refresh = function()
       ask("Record name", "My car", function(name) selected = app.capture(name).id; detail:open(); return "Captured; state is observed" end)
     end)
     main:link("Collection", records)
-    action(main, "Export collection file", function()
-      local raw = app.export()
-      vh.write_file("garage-export.json", raw)
-      if vh.read_file("garage-export.json") ~= raw then error("Export readback failed", 0) end
-      return "Wrote garage-export.json in this mod folder"
-    end)
+    action(main, "Export collection file", export_definitions)
     action(main, "Preview import file", function()
       local raw = vh.read_file("garage-import.json")
       if raw == nil then error("Place garage-import.json in this mod folder first", 0) end
@@ -88,14 +100,16 @@ refresh = function()
     end)
     for _, row in ipairs(app.ledger.records) do
       local id = row.id
-      action(records, (row.favorite and "* " or "") .. row.name .. " [" .. row.state .. "]", function()
+      action(records, (row.favorite and "* " or "") .. row.name .. " [" .. row.state .. "] " .. row.id:sub(-8), function()
         selected = id; detail:open()
       end)
     end
     if selected then
       local record_id = selected
       local row = app.record(selected)
+      local profile = app.profile(record_id)
       detail:title(row.name); detail:info("Model " .. row.model)
+      detail:info("Local record " .. row.id .. " | choose the intended physical car yourself")
       detail:info("Manual " .. row.state .. " | " .. #row.parts .. " captured parts")
       detail:info(row.notes ~= "" and row.notes or "No note")
       detail:info(app.binding and app.binding.record_id == selected and "Bound to this session car" or "No current-car binding")
@@ -109,7 +123,40 @@ refresh = function()
       detail:choice("Manual collection state", states, index, run(function(i) app.edit(record_id, "state", states[i]) end))
       action(detail, "Capture named loadout", function() ask("Loadout name", "My setup", function(name) app.capture_preset(record_id, name); return "Saved current full part set" end) end)
       detail:link("Loadouts", presets)
+      detail:link("Restore points", restore_page)
+      action(detail, "Review current-car changes", function()
+        local result = app.assess(record_id)
+        review_page:clear(); review_page:info("State: " .. result.status .. ". These observations do not change the car.")
+        for _, part in ipairs(result.missing) do review_page:info("Missing from expected: " .. part) end
+        for _, part in ipairs(result.extra) do review_page:info("Current addition: " .. part) end
+        review_page:open()
+      end)
+      action(detail, "Save current restore point", function()
+        ask("Restore point name", "Current setup", function(name)
+          local result = app.preview_adopt(record_id, name)
+          review_page:clear(); review_page:info("Current state: " .. result.status .. "; " .. #result.current_parts .. " parts.")
+          review_page:info("Keep a new restore point and accept this car's current state. No parts are changed. Original baseline stays pinned.")
+          action(review_page, "Confirm current restore point", function() return app.confirm_adopt() end)
+          review_page:open()
+        end)
+      end)
       action(detail, "Preview undo last change", function() show_preview(app.preview_undo()) end)
+      local choices, preferred_index, preferred_ids = {"None"}, 1, {false}
+      for i, preset in ipairs(row.presets) do
+        choices[#choices + 1], preferred_ids[#preferred_ids + 1] = preset.name, preset.id
+        if preset.id == profile.preferred_preset_id then preferred_index = i + 1 end
+      end
+      detail:choice("Preferred loadout", choices, preferred_index, run(function(i) app.prefer(record_id, preferred_ids[i]) end))
+      if profile.preferred_preset_id ~= false then
+        action(detail, "Preview preferred loadout", function() show_preview(app.preview(record_id, profile.preferred_preset_id)) end)
+      end
+      restore_page:info("First baseline is pinned; up to seven later points retained. Every restore needs a fresh unchanged-car review.")
+      for i, saved in ipairs(profile.checkpoints) do
+        local point_id = saved.id
+        action(restore_page, (i == 1 and "Baseline: " or "Restore: ") .. saved.name .. " " .. saved.id:sub(-6), function()
+          show_preview(app.preview_restore(record_id, point_id))
+        end)
+      end
       for _, preset in ipairs(row.presets) do
         local id = preset.id
         action(presets, "Preview " .. preset.name, function() show_preview(app.preview(record_id, id)) end)
@@ -132,5 +179,5 @@ if type(vh.on) == "function" then
   end
 end
 if type(vh.on_unload) == "function" then vh.on_unload(function() app.authorize(false) end) end
--- No entity reference, live binding, authorization or undo candidate is persisted/exported.
+-- Live handles/bindings/authorization are never persisted. Restore evidence stays local, outside interchange.
 return app
