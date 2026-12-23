@@ -6,7 +6,7 @@ import subprocess
 import tomllib
 import zipfile
 
-from check_public import ROOT, staged_files
+from check_public import ASSETS, ROOT, staged_files
 from audit_history import check_secrets
 
 MEMBERS = {"main.lua", "core.lua", "schema.lua", "codec.lua", "vicehook.lua", "manifest.ini"}
@@ -20,6 +20,7 @@ def build(output):
     source = {name: data for name, data, _ in staged_files()}
     paths = {f"gameplay/leonida-garage/{name}": f"scripts/leonida-garage/{name}" for name in MEMBERS}
     paths.update({"LICENSE": "LICENSE", "README.md": "README.md"})
+    paths.update({name: name for name in ASSETS})
     paths.update({name: name for name in source if name.startswith("docs/")})
     # Refuse unexpected files even if someone broadens the public source allowlist.
     gameplay = {name for name in source if name.startswith("gameplay/")}

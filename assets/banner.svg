@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title description">
+  <!-- Original artwork by ImPanick. MIT license; see ../LICENSE. -->
+  <title id="title">Leonida Garage</title>
+  <desc id="description">Your setup. Your way back. Original coastal sunset artwork: a neon garage, two unbranded vehicle outlines, and a stack of vehicle profile cards against a dark navy sky.</desc>
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#0a1024"/>
+      <stop offset="1" stop-color="#211a3d"/>
+    </linearGradient>
+    <linearGradient id="sunset" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffd3a4"/>
+      <stop offset="0.55" stop-color="#fb958f"/>
+      <stop offset="1" stop-color="#d966b5"/>
+    </linearGradient>
+    <linearGradient id="coast" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#6ee9ed"/>
+      <stop offset="0.5" stop-color="#a18bec"/>
+      <stop offset="1" stop-color="#e87cbe"/>
+    </linearGradient>
+    <clipPath id="sun-disc"><circle cx="1024" cy="111" r="69"/></clipPath>
+  </defs>
+  <rect width="1200" height="320" rx="20" fill="url(#night)"/>
+  <path d="M30 1h1140" stroke="url(#coast)" stroke-width="2" opacity="0.75"/>
+  <path d="M655 200h515M700 214h450M735 227h398" fill="none" stroke="#8275b8" opacity="0.2"/>
+  <circle cx="1024" cy="111" r="69" fill="url(#sunset)"/>
+  <g clip-path="url(#sun-disc)" fill="#1a1835">
+    <path d="M949 123h150v4H949zM949 137h150v6H949zM949 153h150v9H949zM949 172h150v11H949z"/>
+  </g>
+  <g fill="none" stroke-linecap="round">
+    <path d="M1129 228c-2-49 1-88 11-133" stroke="#11172d" stroke-width="9"/>
+    <path d="M1140 98c-29-25-45-19-63-11 25-2 39 5 63 11Zm0 0c-10-36-25-42-42-43 17 11 27 25 42 43Zm0 0c8-36 23-46 40-48-17 16-27 30-40 48Zm0 0c29-22 44-15 53-8-23-1-36 3-53 8Zm0 0c-22 2-36 15-43 32 15-13 27-20 43-32Z" fill="#11172d" stroke="#11172d" stroke-width="2"/>
+  </g>
+  <path d="m746 151 37-22h324l36 22v105H746Z" fill="#0b1327" stroke="#7665a6" stroke-width="2"/>
+  <path d="M746 151h397" stroke="url(#coast)" stroke-width="3"/>
+  <path d="M767 170h218v86H767z" fill="#101b33" stroke="#384c6a" stroke-width="2"/>
+  <path d="M1000 170h120v86h-120z" fill="#13192d" stroke="#384c6a" stroke-width="2"/>
+  <path d="M1008 180h104M1008 191h104M1008 202h104" stroke="#4d3f6b" opacity="0.65"/>
+  <path d="M737 257h415" stroke="url(#coast)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M767 276h356M799 288h293" stroke="#c77eb6" opacity="0.14" stroke-linecap="round"/>
+  <g fill="#10192b" stroke="#70e4e8" stroke-width="2.5" stroke-linejoin="round">
+    <path d="m784 224 8-15 30-5 25-24h64l29 25 23 7 4 24H784Z"/>
+    <path d="m830 204 20-17h28v17Zm56-17h22l20 17h-42Z" fill="#1e3149" stroke-width="1.5"/>
+    <path d="M794 219h17m136 0h10M867 211h12" stroke="#f3a29d" stroke-width="2"/>
+    <circle cx="818" cy="235" r="13" fill="#0b1224"/>
+    <circle cx="936" cy="235" r="13" fill="#0b1224"/>
+    <circle cx="818" cy="235" r="5" fill="#8c80bd" stroke="none"/>
+    <circle cx="936" cy="235" r="5" fill="#8c80bd" stroke="none"/>
+  </g>
+  <g fill="#11152c" stroke="#dc83bd" stroke-width="1.8" stroke-linejoin="round">
+    <path d="m1010 236 5-13 15-4 13-13h31l18 15 15 3 4 15h-101Z"/>
+    <path d="m1036 219 10-9h26l11 11Z" fill="#2b2542" stroke-width="1"/>
+    <circle cx="1029" cy="238" r="7"/>
+    <circle cx="1092" cy="238" r="7"/>
+  </g>
+  <g stroke-width="1.5" stroke-linejoin="round">
+    <rect x="663" y="197" width="68" height="47" rx="5" fill="#1c1c37" stroke="#7b70b2" transform="rotate(-12 697 220)"/>
+    <rect x="672" y="203" width="68" height="47" rx="5" fill="#171e38" stroke="#bd77b1" transform="rotate(-6 706 226)"/>
+    <rect x="681" y="210" width="68" height="47" rx="5" fill="#111d32" stroke="#70e4e8"/>
+    <path d="m690 237 5-7 9-2 6-6h15l8 7 7 3v8h-50Z" fill="none" stroke="#9ba1d8"/>
+    <path d="M690 248h17m5 0h10" stroke="#f3a29d"/>
+  </g>
+  <g font-family="sans-serif">
+    <text x="56" y="83" fill="#a8b5ce" font-size="14" letter-spacing="3">VEHICLE RESTORE PROFILES</text>
+    <text x="52" y="151" fill="#f0f3ff" font-size="68" font-weight="700" letter-spacing="1">LEONIDA GARAGE</text>
+    <text x="56" y="208" fill="#c4dded" font-size="40">Your setup. Your way back.</text>
+  </g>
+  <path d="M57 244h57" stroke="#70e4e8" stroke-width="3" stroke-linecap="round"/>
+  <path d="M126 244h29" stroke="#e388bb" stroke-width="3" stroke-linecap="round"/>
+  <path d="M167 244h14" stroke="#f3a29d" stroke-width="3" stroke-linecap="round"/>
+</svg>

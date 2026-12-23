@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 
 from build_gameplay import MEMBERS, VERSION
-from check_public import ROOT, validate
+from check_public import ASSETS, ROOT, validate
 from audit_history import check_secrets
 
 
@@ -26,13 +26,14 @@ def verify(path):
             if relative in seen or PurePosixPath(relative).is_absolute() or ".." in PurePosixPath(relative).parts:
                 raise ValueError("Duplicate or unsafe package path")
             source = "gameplay/" + relative.removeprefix("scripts/") if relative.startswith("scripts/") else relative
-            if not (relative in {"README.md", "LICENSE"} or relative.startswith("docs/") or relative in {"scripts/leonida-garage/" + name for name in MEMBERS}):
+            if not (relative in {"README.md", "LICENSE"} | ASSETS or relative.startswith("docs/") or relative in {"scripts/leonida-garage/" + name for name in MEMBERS}):
                 raise ValueError("Unexpected package member")
             raw = archive.read(item)
             validate(source, raw, format(item.external_attr >> 16, "o")); check_secrets(source, raw)
             if raw != (ROOT / source).read_bytes(): raise ValueError("Package differs from audited source")
             seen.add(relative)
         if not {"scripts/leonida-garage/" + name for name in MEMBERS} <= seen: raise ValueError("Incomplete mod package")
+        if not ASSETS <= seen: raise ValueError("README artwork missing from mod package")
         with tempfile.TemporaryDirectory(prefix="garage-mod-lifecycle-") as directory:
             root = Path(directory); archive.extractall(root)
             mod = root / prefix / "scripts/leonida-garage"

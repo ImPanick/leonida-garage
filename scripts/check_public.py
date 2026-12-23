@@ -3,12 +3,42 @@
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
+import re
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {".gitignore", ".gitattributes", ".githooks/pre-commit", ".github/workflows/ci.yml", "README.md", "LICENSE", "pyproject.toml", "requirements-ci.txt", "requirements-browser.txt"}
+ASSETS = {"assets/" + name for name in ("banner.svg", "status-experimental.svg", "status-ci.svg", "status-runtime.svg", "status-sdk.svg")}
+FILES |= ASSETS
 DIRECTORIES = {"leonida_garage", "docs", "tests", "scripts", "gameplay"}
 GAMEPLAY = {"gameplay/leonida-garage/" + name for name in ("main.lua", "core.lua", "schema.lua", "codec.lua", "vicehook.lua", "manifest.ini")}
 PRIVATE_MARKER = b"PRIVATE_DEVELOPMENT_" + b"DOCUMENT"
+
+
+def validate_svg(name, data):
+    """Only original, self-contained vector shapes/text; no active or remote content."""
+    if len(data) > 128 * 1024 or b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper() or b"<?" in data:
+        raise ValueError(f"Oversized or entity-bearing SVG: {name}")
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        raise ValueError(f"Invalid SVG: {name}") from None
+    namespace = "{http://www.w3.org/2000/svg}"
+    allowed = {namespace + tag for tag in ("svg", "title", "desc", "defs", "linearGradient", "stop", "clipPath", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text")}
+    if root.tag != namespace + "svg" or root.get("role") != "img" or not root.findtext(namespace + "title"):
+        raise ValueError(f"SVG needs a descriptive image title: {name}")
+    for node in root.iter():
+        if node.tag not in allowed:
+            raise ValueError(f"Unsupported SVG element: {name}")
+        for attr, value in node.attrib.items():
+            key = attr.rsplit("}", 1)[-1].lower()
+            if attr.startswith("{") or key.startswith("on") or key in {"href", "src", "style"}:
+                raise ValueError(f"Active or linked SVG content: {name}")
+            if key == "font-family" and value not in {"sans-serif", "serif", "monospace"}:
+                raise ValueError(f"SVG uses an external/custom font: {name}")
+            for target in re.findall(r"url\s*\((.*?)\)", value, re.I):
+                if not re.fullmatch(r"#[A-Za-z][A-Za-z0-9_.-]*", target):
+                    raise ValueError(f"External SVG resource: {name}")
 
 
 def validate(name: str, data: bytes, mode: str = "100644") -> None:
@@ -34,6 +64,8 @@ def validate(name: str, data: bytes, mode: str = "100644") -> None:
         raise ValueError(f"Non-text file in public source: {name}") from None
     if b"\0" in data:
         raise ValueError(f"Binary contents in public source: {name}")
+    if name in ASSETS:
+        validate_svg(name, data)
 
 
 def staged_files():

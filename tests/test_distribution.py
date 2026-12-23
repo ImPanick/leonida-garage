@@ -23,12 +23,18 @@ class DistributionTests(unittest.TestCase):
                  ("docs/../outside.py", b"text", "100644"), ("docs/binary.txt", b"\xff", "100644"),
                  ("docs/history.bundle", b"bundle", "100644"), (".github/workflows/private.yml", b"private", "100644")]
         cases.append(("gameplay/another-mod/main.lua", b"print('other')", "100644"))
+        for body in (b'<script/>', b'<image href="https://example.invalid/picture.png"/>', b'<path fill="url(https://example.invalid/paint)"/>'):
+            cases.append(("assets/banner.svg", b'<svg xmlns="http://www.w3.org/2000/svg" role="img"><title>Original</title>' + body + b'</svg>', "100644"))
+        cases.append(("assets/banner.svg", b'<?xml-stylesheet href="https://example.invalid/style.css"?><svg/>', "100644"))
+        cases.append(("assets/unknown.svg", b'<svg/>', "100644"))
         cases.extend(("gameplay/leonida-garage/" + name, b"{}", "100644") for name in
                      ("garage-ledger.json", "garage-import.json", "garage-export.json", "garage-backup.json", "garage-quarantine-test.json", "garage-preupgrade-test.json", "store.json.bad"))
         for name, data, mode in cases:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 guard.validate(name, data, mode)
         guard.validate("docs/USER_GUIDE.md", b"public user documentation")
+        for name in guard.ASSETS:
+            guard.validate(name, (ROOT / name).read_bytes())
 
     def test_public_credential_scan_rejects_known_token_and_key_shapes(self):
         for data in (b"ghp_" + b"A" * 36, b"github_pat_" + b"A" * 50, b"AKIA" + b"A" * 16,

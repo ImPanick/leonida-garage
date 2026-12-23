@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="44" viewBox="0 0 160 44" role="img" aria-labelledby="title description">
+  <!-- Original artwork by ImPanick. MIT license; see ../LICENSE. -->
+  <title id="title">Offline continuous integration checks</title>
+  <desc id="description">Open the linked GitHub workflow for the current result. These checks use standalone applications and synthetic SDK fixtures, without a live game.</desc>
+  <rect x="0.5" y="0.5" width="159" height="43" rx="8" fill="#10172d" stroke="#365b70"/>
+  <path d="m13 22 4 4 7-9" fill="none" stroke="#70e4e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="sans-serif">
+    <text x="32" y="16" fill="#abb8ce" font-size="9" letter-spacing="1.5">AUTOMATED</text>
+    <text x="32" y="32" fill="#94ebee" font-size="13" font-weight="700">OFFLINE CHECKS</text>
+  </g>
+</svg>

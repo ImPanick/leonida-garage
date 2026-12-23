@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="198" height="44" viewBox="0 0 198 44" role="img" aria-labelledby="title description">
+  <!-- Original artwork by ImPanick. MIT license; see ../LICENSE. -->
+  <title id="title">Game and runner compatibility: unverified</title>
+  <desc id="description">No live game or runner testing is claimed.</desc>
+  <rect x="0.5" y="0.5" width="197" height="43" rx="8" fill="#10172d" stroke="#534d78"/>
+  <circle cx="18" cy="22" r="6" fill="none" stroke="#a99ae0" stroke-width="1.5"/>
+  <circle cx="18" cy="22" r="1.5" fill="#a99ae0"/>
+  <g font-family="sans-serif">
+    <text x="32" y="16" fill="#abb8ce" font-size="9" letter-spacing="1.4">GAME / RUNNER</text>
+    <text x="32" y="32" fill="#d0c7f3" font-size="13" font-weight="700">UNVERIFIED</text>
+  </g>
+</svg>

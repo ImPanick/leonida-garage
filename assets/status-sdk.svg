@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="252" height="44" viewBox="0 0 252 44" role="img" aria-labelledby="title description">
+  <!-- Original artwork by ImPanick. MIT license; see ../LICENSE. -->
+  <title id="title">Requires ViceHook and ViceMenu 0.16.0</title>
+  <desc id="description">Documented target: ViceHook Lua API 2 with ViceMenu. Other host versions are not claimed compatible.</desc>
+  <rect x="0.5" y="0.5" width="251" height="43" rx="8" fill="#10172d" stroke="#365b70"/>
+  <path d="m17 16-5 6 5 6m5-12 5 6-5 6" fill="none" stroke="#70e4e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="sans-serif">
+    <text x="36" y="16" fill="#abb8ce" font-size="9" letter-spacing="1.5">REQUIRES</text>
+    <text x="36" y="32" fill="#d1e4ef" font-size="12" font-weight="700">ViceHook + ViceMenu 0.16.0</text>
+  </g>
+</svg>

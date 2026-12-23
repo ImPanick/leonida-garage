@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="174" height="44" viewBox="0 0 174 44" role="img" aria-labelledby="title">
+  <!-- Original artwork by ImPanick. MIT license; see ../LICENSE. -->
+  <title id="title">Build status: experimental</title>
+  <rect x="0.5" y="0.5" width="173" height="43" rx="8" fill="#10172d" stroke="#74445c"/>
+  <circle cx="18" cy="22" r="4" fill="#f3a29d"/>
+  <g font-family="sans-serif">
+    <text x="32" y="16" fill="#abb8ce" font-size="9" letter-spacing="1.5">BUILD</text>
+    <text x="32" y="32" fill="#f3b6ac" font-size="13" font-weight="700">EXPERIMENTAL</text>
+  </g>
+</svg>
