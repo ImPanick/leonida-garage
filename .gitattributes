@@ -4,4 +4,5 @@ dist/** export-ignore
 *.sqlite* export-ignore
 *.db export-ignore
 *.zip export-ignore
+*.bundle export-ignore
 .env* export-ignore

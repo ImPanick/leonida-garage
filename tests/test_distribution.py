@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("guard", ROOT / "scripts/check_public.py")
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
+sys.path.insert(0, str(ROOT / "scripts"))
+from audit_history import check_secrets
 
 
 class DistributionTests(unittest.TestCase):
@@ -18,11 +20,18 @@ class DistributionTests(unittest.TestCase):
         cases = [(".development/vision.md", b"private", "100644"), ("docs/renamed.md", marker, "100644"),
                  ("docs/data.sqlite3-wal", b"data", "100644"), ("docs/alias.md", b"target", "120000"),
                  ("docs/data.txt", b"SQLite format 3", "100644"), ("docs/binary.txt", b"\0", "100644"),
-                 ("docs/../outside.py", b"text", "100644"), ("docs/binary.txt", b"\xff", "100644")]
+                 ("docs/../outside.py", b"text", "100644"), ("docs/binary.txt", b"\xff", "100644"),
+                 ("docs/history.bundle", b"bundle", "100644"), (".github/workflows/private.yml", b"private", "100644")]
         for name, data, mode in cases:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 guard.validate(name, data, mode)
         guard.validate("docs/USER_GUIDE.md", b"public user documentation")
+
+    def test_public_credential_scan_rejects_known_token_and_key_shapes(self):
+        for data in (b"ghp_" + b"A" * 36, b"github_pat_" + b"A" * 50, b"AKIA" + b"A" * 16,
+                     b"-----BEGIN " + b"OPENSSH PRIVATE KEY-----"):
+            with self.assertRaises(ValueError): check_secrets("synthetic-test", data)
+        check_secrets("ordinary-source", b"Original synthetic data; no credentials.")
 
     def test_independent_source_install_update_remove_preserves_data(self):
         with tempfile.TemporaryDirectory() as temp:

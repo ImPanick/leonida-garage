@@ -9,6 +9,7 @@ __pycache__/
 *.sqlite*
 *.db
 *.zip
+*.bundle
 .env*
 .DS_Store
 *.log

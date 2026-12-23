@@ -26,3 +26,21 @@ The benchmark imports 2,000 original synthetic vehicles through real CLI command
 Disk/permission tests inject failures, and a subprocess exits before transaction commit. These are not hardware power-loss or actual disk-exhaustion tests. Screen-reader/browser/OS combinations, long-lived multi-gigabyte histories, failing storage and full machine network disconnection need separate validation. Keyboard/label/layout tests are partial accessibility evidence, not a formal accessibility certification.
 
 The server uses per-session Bearer tokens, exact Host/Origin validation, strict bounded JSON, no request-content logging and a restrictive CSP. User text renders through DOM text/value APIs. This is a local single-user interface, not an internet service or encryption boundary against another process running as the same OS user.
+
+## Automated repository checks
+
+[Standalone checks](https://github.com/ImPanick/leonida-garage/actions/workflows/ci.yml) is configured for pushes to `main`, pull requests and manual dispatch. The workflow uses read-only repository permissions, commit-pinned official GitHub Actions, and pinned build/browser dependencies. Downloads happen during tool/browser setup; application tests use synthetic data and local loopback services. Browser tests block and record outbound page requests.
+
+Jobs cover standard-library tests on Linux/Python 3.11, 3.12 and 3.13, full fetched-history/private-path/credential-pattern audits, offline wheel install/reinstall/uninstall with data retention, guarded clean-source extraction/tests, and both real UI workflows with the browser revision selected by pinned Playwright. The source and runtime code contain no game binaries, third-party assets or proprietary data. CI results apply only to the displayed commit and platform; native GTA VI operation is not exercised.
+
+To reproduce the package/archive checks after installing the pinned tools from `requirements-ci.txt`:
+
+```sh
+python3 scripts/audit_history.py
+python3 -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
+python3 scripts/package_smoke.py --wheel dist/leonida_garage-0.2.0-py3-none-any.whl
+python3 scripts/build_public.py
+python3 scripts/verify_source.py --archive dist/leonida-garage-0.2.0-source.zip
+```
+
+The history audit detects private/generated paths and common credential patterns; it is not a comprehensive secret-detection guarantee. New data, assets or dependencies require their own license/privacy review. The archive builder requires a clean committed tree; ignored local data and development notes are never recursively packaged.
