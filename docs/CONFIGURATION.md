@@ -22,3 +22,7 @@ Import/request bodies are capped at 4 MiB. CLI review-plan files permit 32 MiB b
 The UI displays 40 vehicles per page. The query API permits page sizes 1–100. Garage/model management shows up to 20 matching cards; refine its search to reach additional records. History defaults to 100 events, accepts up to 1,000, and targets a 2 MiB raw-text budget per page while always permitting one complete event. Use the returned last sequence as a `before` cursor for stable older pages. Full history stays in SQLite backups. Long-lived history and backup storage are not automatically pruned.
 
 All settings are text definitions. Unknown schema fields, invalid references, nonfinite JSON numbers, duplicate JSON keys and unsupported versions fail validation. No text is executed or converted to native identifiers.
+
+## Gameplay configuration
+
+The separate Lua mod targets exactly ViceHook/ViceMenu 0.16.0 API 2. All controls live in its ViceMenu page; it registers no hotkeys. **Authorized offline use this session** defaults off on every load and is never persisted. Manual collection state defaults to observed; applying parts requires the user's owned claim and a fresh binding/review. Sidecar limits, native guard semantics and recovery files are documented in [gameplay usage](GAMEPLAY.md) and [the boundary contract](GAMEPLAY_DEVELOPER.md). Desktop `LEONIDA_GARAGE_DATA`/`--data-dir` do not change the mod's own-folder file location.

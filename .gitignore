@@ -15,3 +15,10 @@ __pycache__/
 *.log
 coverage.xml
 .coverage
+garage-ledger.json
+garage-backup.json
+garage-quarantine-*.json
+garage-export.json
+garage-import.json
+store.json*
+luac.out

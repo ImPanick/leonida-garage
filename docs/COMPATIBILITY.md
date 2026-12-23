@@ -1,14 +1,14 @@
 # Compatibility and verification
 
-Leonida Garage 0.2.0 is a standalone offline collector utility. Its supported entry points are the CLI and authenticated loopback UI. Runtime requirements are Python 3.11+ with the standard SQLite module and a modern browser for the UI. Source-folder use needs no installer packages or network connection. It creates no global input bindings, system service, game loader or shared mutable mod state.
+Leonida Garage 0.3.0 has an offline collector CLI/loopback UI and a separate experimental ViceHook current-car loadout mod. The offline collector has actual Linux runtime evidence; the Lua integration has fixture evidence only. Runtime requirements are Python 3.11+ with the standard SQLite module and a modern browser for the UI. Source-folder use needs no installer packages or network connection. The collector creates no global input bindings or system service. Gameplay uses ViceMenu navigation and original Lua scripts in its own mod folder.
 
 The validated environment is Linux with Python 3.12 and existing Chromium. Other OS/Python/browser combinations need their own runtime validation. Data/recovery folders require a reliable local filesystem with SQLite WAL, durable flush and hard-link/atomic file-creation support. Network shares or filesystems lacking those semantics are unsupported. The UI uses fetch, sessionStorage, crypto.randomUUID, Blob downloads and modern JavaScript. No remote fonts, images, data or libraries are loaded.
 
 Schema 2/JSON format 2 adds garages and model variants. Schema 1 SQLite data requires explicit backed-up migration. Format 1 JSON can be previewed/imported directly; old review plans require a new preview. The old 0.1 app cannot open schema 2/format 2. Unknown or corrupt schemas fail without reset. Preserve a schema 1 backup and the matching older source for rollback into a separate folder.
 
-There is **no native GTA VI support or runtime validation**. Ownership, capacity, allocations and settings are manual bookkeeping. Synthetic observation fixtures test only this project's contract and comparison/report logic. Game ownership verification, native garage persistence, store/retrieve, spawning, preset application, game save access, mission/protected-vehicle handling and online operation are unavailable. A native-enabled release requires a legitimate supported interface, exact-build offline runtime evidence, stable identity/profile/save-slot proof and a separately reviewed capability gate. No game files or runner are accessed by this release.
+The [gameplay mod](GAMEPLAY.md) implements capture, guarded exact part diffs, reviewed current-car application/undo, sidecar persistence and definition import/export against the public ViceHook/ViceMenu 0.16.0 API. Its real menu entry and native boundary run under original synthetic fixtures; **actual GTA VI runtime compatibility is unproven**. No game files or runner were accessed during development. Native garage ownership/identity, persistence, spawn/store/retrieve and save-file access remain unavailable. Garage allocations and ownership are manual bookkeeping. Online use is unsupported. The [developer boundary document](GAMEPLAY_DEVELOPER.md) records the pinned SDK, inferred upstream online signal, guard limitations and required runtime evidence.
 
-The independently authored original source is MIT licensed. Rockstar retains ownership of its assets and proprietary code; none are copied or included. Synthetic fixtures use original labels/local UUIDs, not fabricated game identifiers. No third-party asset pack or leaked implementation is bundled. Other mods are not dependencies, and pairwise native compatibility has not been claimed or tested.
+The independently authored original source is MIT licensed. Rockstar retains ownership of its assets and proprietary code; none are copied or included. Synthetic fixtures use original labels/local UUIDs, not fabricated game identifiers. No third-party asset pack or leaked implementation is bundled. The offline app has no mod dependency. Gameplay requires ViceHook/ViceMenu 0.16.0; pairwise compatibility with other scripts or mods is untested. Lua changes are bounded and refuse unexpected part interference.
 
 ## Reproduce standalone checks
 
@@ -29,7 +29,7 @@ The server uses per-session Bearer tokens, exact Host/Origin validation, strict 
 
 ## Automated repository checks
 
-[Standalone checks](https://github.com/ImPanick/leonida-garage/actions/workflows/ci.yml) is configured for pushes to `main`, pull requests and manual dispatch. The workflow uses read-only repository permissions, commit-pinned official GitHub Actions, and pinned build/browser dependencies. Downloads happen during tool/browser setup; application tests use synthetic data and local loopback services. Browser tests block and record outbound page requests.
+[Garage checks](https://github.com/ImPanick/leonida-garage/actions/workflows/ci.yml) is configured for pushes to `main`, pull requests and manual dispatch. The workflow uses read-only repository permissions, commit-pinned official GitHub Actions, and pinned build/browser dependencies. Downloads happen during tool/browser setup; application tests use synthetic data and local loopback services. Browser tests block and record outbound page requests.
 
 Jobs cover standard-library tests on Linux/Python 3.11, 3.12 and 3.13, full fetched-history/private-path/credential-pattern audits, offline wheel install/reinstall/uninstall with data retention, guarded clean-source extraction/tests, and both real UI workflows with the browser revision selected by pinned Playwright. The source and runtime code contain no game binaries, third-party assets or proprietary data. CI results apply only to the displayed commit and platform; native GTA VI operation is not exercised.
 
@@ -38,9 +38,22 @@ To reproduce the package/archive checks after installing the pinned tools from `
 ```sh
 python3 scripts/audit_history.py
 python3 -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
-python3 scripts/package_smoke.py --wheel dist/leonida_garage-0.2.0-py3-none-any.whl
+python3 scripts/package_smoke.py --wheel dist/leonida_garage-0.3.0-py3-none-any.whl
 python3 scripts/build_public.py
-python3 scripts/verify_source.py --archive dist/leonida-garage-0.2.0-source.zip
+python3 scripts/verify_source.py --archive dist/leonida-garage-0.3.0-source.zip
 ```
 
 The history audit detects private/generated paths and common credential patterns; it is not a comprehensive secret-detection guarantee. New data, assets or dependencies require their own license/privacy review. The archive builder requires a clean committed tree; ignored local data and development notes are never recursively packaged.
+
+## Gameplay and cross-language checks
+
+Follow [the Lua reproduction commands](GAMEPLAY_DEVELOPER.md#reproduce-tests) to build official checksum-pinned Lua 5.4.7 outside the source. With `GARAGE_LUA` set, run the fixture entry point and standard-library suite, then package checks from a clean committed checkout:
+
+```sh
+python3 scripts/build_gameplay.py
+python3 scripts/verify_gameplay.py --archive dist/leonida-garage-0.3.0-vicehook.zip
+```
+
+The gameplay CI job runs syntax checks, the real menu entry under a restricted synthetic host, the cross-language CLI round trip and a clean extracted mod install/update/persistence/backup/uninstall lifecycle. These are original fixtures and ordinary filesystem tests, not native game runs. The source archive verifier also runs the extracted Lua tests when `GARAGE_LUA` is present. The Python-only CI matrix explicitly skips the one cross-language test when Lua is absent; the gameplay job supplies it.
+
+All commit author/committer attribution is audited for matching GitHub handles and no-reply addresses. Public source/archive guards reject gameplay sidecar/import/export/quarantine files in addition to development notes, databases, symlinks and common credential patterns. No actual user collector/gameplay data is present in fixtures or artifacts. Configured Actions are not evidence that a remote run has completed: inspect the repository's actual run for the relevant commit. Publication and remote CI remain unverified until GitHub access succeeds.

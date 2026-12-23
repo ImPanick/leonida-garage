@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leonida-garage"
-version = "0.2.0"
-description = "Independent offline vehicle collection and loadout manager"
+version = "0.3.0"
+description = "Independent vehicle collector and experimental ViceHook loadout mod"
 requires-python = ">=3.11"
 license = {text = "MIT"}
 readme = "README.md"

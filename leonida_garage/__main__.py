@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from . import __version__, model as m, transfers, reviews, collector
+from . import __version__, model as m, transfers, reviews, collector, gameplay
 from .adapters import preview_observations, review_observations
 from .migration import migrate_directory
 from .store import Store
@@ -103,6 +103,13 @@ def parser():
     adapter_review.add_argument("--input", required=True)
     adapter_review.add_argument("--plan", required=True, help="Preview JSON containing token/decisions")
     adapter_review.add_argument("--output", required=True)
+    for name in ("game-import-preview", "game-import-apply", "game-import-check"):
+        game = sub.add_parser(name, help="Review/import a ViceHook sidecar export; no game access")
+        game.add_argument("--input", required=True)
+        game.add_argument("--output" if name == "game-import-preview" else "--plan", required=True)
+    game_export = sub.add_parser("game-export", help="Export complete captured part definitions for in-game review")
+    game_export.add_argument("--output", required=True)
+    game_export.add_argument("--vehicle-id", action="append", help="Select a captured record UUID; repeat to select several")
     return result
 
 
@@ -150,6 +157,21 @@ def main(argv=None):
             elif args.command == "export":
                 write_new(args.output, store.export())
                 result = {"path": str(Path(args.output).absolute())}
+            elif args.command == "game-export":
+                document = gameplay.from_collection(store.export(), args.vehicle_id)
+                write_new(args.output, document)
+                result = {"path": str(Path(args.output).absolute()), "records": len(document["records"]), "native_verified": False}
+            elif args.command == "game-import-preview":
+                document = gameplay.to_collection(read_json(args.input, maximum=gameplay.MAX_BYTES))
+                plan = transfers.preview(store, document)
+                write_new(args.output, plan)
+                result = {"path": str(Path(args.output).absolute()), "items": len(plan["items"]), "decisions": plan["decisions"], "native_verified": False}
+            elif args.command in ("game-import-apply", "game-import-check"):
+                document = gameplay.to_collection(read_json(args.input, maximum=gameplay.MAX_BYTES))
+                plan = read_json(args.plan, maximum=32 * 1024 * 1024)
+                if not isinstance(plan, dict) or not {"token", "decisions"} <= set(plan): m.fail("Preview the gameplay import first")
+                operation = transfers.apply if args.command == "game-import-apply" else transfers.check
+                result = operation(store, document, plan["token"], plan["decisions"])
             elif args.command == "import-preview":
                 plan = transfers.preview(store, read_json(args.input))
                 write_new(args.output, plan)
@@ -174,7 +196,7 @@ def main(argv=None):
                 if not 0 <= args.port <= 65535:
                     m.fail("Port must be between 0 and 65535 (0 selects a free port)")
                 server = create_server(store, args.port)
-                print(f"Leonida Garage {__version__} — local offline collection; native support: unavailable", flush=True)
+                print(f"Leonida Garage {__version__} — local offline collection; gameplay controls use the separate Lua mod", flush=True)
                 print(f"Data: {store.path}", flush=True)
                 print(f"Open: http://127.0.0.1:{server.server_port}/#token={server.token}", flush=True)
                 print("Keep this terminal open. Ctrl+C stops the server. Reuse the startup URL to reconnect.", flush=True)

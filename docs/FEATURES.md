@@ -18,4 +18,4 @@
 
 Garages/catalog entries can be archived. Existing reservations/links remain valid, while new links to archived entities are refused. Archived vehicles keep their slot reservation; explicitly clear an allocation to release it. Garage names and manufacturer/model pairs are unique case-insensitively, including archived records.
 
-Vehicle loadouts cover vehicle preferences only. Player outfits/gear, native spawn/store/retrieve/apply, verified game ownership, automatic discovery, account syncing and game-file access are unavailable. Unknown model/equipment descriptions stay user text. The product supplies no game model IDs or game data.
+The separate experimental [ViceHook mod](GAMEPLAY.md) captures full current-car part sets, applies reviewed small part diffs, and offers session-scoped reviewed undo. The offline browser never controls a game. Player outfits/gear, native garage spawn/store/retrieve, verified native ownership, automatic discovery, account syncing and save-file access are unavailable. Unknown model/equipment descriptions stay user text. The product supplies no game model IDs or game data.

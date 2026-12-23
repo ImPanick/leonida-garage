@@ -1,6 +1,6 @@
 # Read-only garage observation contract v1
 
-This release accepts **synthetic fixtures only**. `ReadOnlyGarageAdapter` in `leonida_garage/adapters.py` describes `describe()` and `read_snapshot()` methods for a future boundary. No plugin is discovered, dynamically loaded or executed. No native methods exist. The current CLI/UI accepts bounded JSON snapshots and returns read-only comparisons. Declaring capabilities never enables native support.
+This read-only garage observation contract accepts **synthetic fixtures only**. `ReadOnlyGarageAdapter` in `leonida_garage/adapters.py` describes `describe()` and `read_snapshot()` methods for a future boundary. No plugin is discovered, dynamically loaded or executed. This interface has no native methods. The separate [current-car gameplay boundary](GAMEPLAY_DEVELOPER.md) does not implement persistent native garage identity/reconciliation. The current CLI/UI accepts bounded JSON snapshots and returns read-only comparisons. Declaring capabilities never enables native support.
 
 ```json
 {
@@ -44,4 +44,4 @@ Preview now returns a token bound to the exact synthetic snapshot, collection UU
 
 The UI lets the user choose these decisions and download a read-only review report. `adapter-review --input observations.json --plan preview.json --output report.json` provides the same workflow after saving the JSON output of `adapter-preview`. The report records the snapshot, collection generation, selected decisions and observed differences. An altered fixture, stale collection, missing row decision or unsupported action is rejected. No decision links records, changes ownership, applies settings, persists observations in the ledger or accesses a game. Reports remain synthetic/unverified and explicitly state `mutation_available: false` and `native_verified: false`.
 
-This is conflict review, not an executable reconciliation plan. Acknowledging a difference means the user reviewed it; it does not attest that an adapter's claim is true. Future supported native observation providers need the documented capability/runtime gates before any provider is admitted. Native writes remain a separate unavailable contract.
+This is conflict review, not an executable reconciliation plan. Acknowledging a difference means the user reviewed it; it does not attest that an adapter's claim is true. Future supported native observation providers need the documented capability/runtime gates before any provider is admitted. Native garage writes remain a separate unavailable contract. The independently scoped gameplay mod can explicitly apply current-car parts after review; it does not grant this observation contract any write capability.

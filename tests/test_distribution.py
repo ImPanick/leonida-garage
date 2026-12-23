@@ -22,6 +22,9 @@ class DistributionTests(unittest.TestCase):
                  ("docs/data.txt", b"SQLite format 3", "100644"), ("docs/binary.txt", b"\0", "100644"),
                  ("docs/../outside.py", b"text", "100644"), ("docs/binary.txt", b"\xff", "100644"),
                  ("docs/history.bundle", b"bundle", "100644"), (".github/workflows/private.yml", b"private", "100644")]
+        cases.append(("gameplay/another-mod/main.lua", b"print('other')", "100644"))
+        cases.extend(("gameplay/leonida-garage/" + name, b"{}", "100644") for name in
+                     ("garage-ledger.json", "garage-import.json", "garage-export.json", "garage-backup.json", "garage-quarantine-test.json", "store.json.bad"))
         for name, data, mode in cases:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 guard.validate(name, data, mode)

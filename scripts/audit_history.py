@@ -17,11 +17,25 @@ def check_secrets(name, data):
         if pattern.search(data): raise ValueError(f'{label} pattern in {name}; value suppressed')
 
 
+def check_attribution(commit):
+    fields = subprocess.check_output(['git', 'show', '-s', '--format=%an%x00%ae%x00%cn%x00%ce', commit], cwd=ROOT, text=True).strip().split('\0')
+    for name, email in (fields[:2], fields[2:]):
+        # GitHub creates its own merge commits for PR checks; this is platform
+        # attribution, not a user identity to replace or a signature to invent.
+        if name in {'GitHub', 'web-flow'} and email == 'noreply@github.com': continue
+        match = re.fullmatch(r'(?:[0-9]+\+)?([A-Za-z0-9-]+(?:\[bot\])?)@users\.noreply\.github\.com', email)
+        if not match or name.casefold() != match[1].casefold():
+            raise ValueError(f'Non-handle/no-reply attribution in commit {commit}; identity values suppressed')
+
+
 def audit():
     commits = subprocess.check_output(['git', 'rev-list', '--all'], cwd=ROOT, text=True).splitlines()
     if not commits: raise ValueError('No committed source to audit')
     checked, paths = set(), 0
     for commit in commits:
+        check_attribution(commit)
+        message = subprocess.check_output(['git','show','-s','--format=%B',commit],cwd=ROOT)
+        check_secrets('commit message ' + commit, message)
         entries = subprocess.check_output(['git','ls-tree','-r','-z',commit], cwd=ROOT).split(b'\0')
         for entry in filter(None, entries):
             metadata, raw_name = entry.split(b'\t',1)
@@ -33,7 +47,7 @@ def audit():
             data = subprocess.check_output(['git','cat-file','blob',oid], cwd=ROOT)
             validate(name, data, mode); check_secrets(name, data)
             checked.add(key); paths += 1
-    print(f'History audit: {len(commits)} commits; {paths} distinct source blobs/paths; private-path and credential-pattern checks passed')
+    print(f'History audit: {len(commits)} commits; {paths} distinct source blobs/paths; handle/no-reply attribution, private-path and credential-pattern checks passed')
 
 
 if __name__ == '__main__':

@@ -30,6 +30,8 @@ def verify(path):
             env={**os.environ}; env.pop('PYTHONPATH',None)
             subprocess.run([sys.executable,'-m','unittest','discover','-s','tests','-v'],cwd=extracted,env=env,check=True,timeout=120)
             subprocess.run([sys.executable,'-m','leonida_garage','--version'],cwd=extracted,env=env,check=True)
+            if env.get('GARAGE_LUA'):
+                subprocess.run([env['GARAGE_LUA'],'tests/lua/test_gameplay.lua'],cwd=extracted,env=env,check=True,timeout=30)
     print(f'Clean source: {len(seen)} guarded source files; extracted entry point and tests passed')
 
 

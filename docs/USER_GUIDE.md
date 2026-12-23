@@ -16,7 +16,7 @@ Resource panels show capacity/inventory and revision history. A historical garag
 
 ## Loadouts, compare and review
 
-Customization and vehicle loadouts use your own labels and text values. The active definition changes only this ledger. In **Compare configurations**, choose a vehicle and either base customization or a named loadout on each side. A loadout overlays the base settings for comparison; added, removed and changed text values appear in the diff. No configuration is applied to a game.
+Customization and vehicle loadouts use your own labels and text values. The active definition changes only this ledger. In **Compare configurations**, choose a vehicle and either base customization or a named loadout on each side. A loadout overlays the base settings for comparison; added, removed and changed text values appear in the diff. The offline UI does not apply a configuration to a game. Complete captured definitions can be transferred for separate [in-game review](GAMEPLAY.md#transfer-with-the-offline-app).
 
 Ordinary save checks the current record revision. **Review changes** previews the committed/proposed field differences without writing; **Save reviewed change** rejects a changed file/collection or stale review. Editing the form closes its previous review. If another process edits first, preserve unsaved notes elsewhere, reload and review the current version.
 

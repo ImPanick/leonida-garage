@@ -6,7 +6,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {".gitignore", ".gitattributes", ".githooks/pre-commit", ".github/workflows/ci.yml", "README.md", "LICENSE", "pyproject.toml", "requirements-ci.txt", "requirements-browser.txt"}
-DIRECTORIES = {"leonida_garage", "docs", "tests", "scripts"}
+DIRECTORIES = {"leonida_garage", "docs", "tests", "scripts", "gameplay"}
+GAMEPLAY = {"gameplay/leonida-garage/" + name for name in ("main.lua", "core.lua", "schema.lua", "codec.lua", "vicehook.lua", "manifest.ini")}
 PRIVATE_MARKER = b"PRIVATE_DEVELOPMENT_" + b"DOCUMENT"
 
 
@@ -17,6 +18,10 @@ def validate(name: str, data: bytes, mode: str = "100644") -> None:
         raise ValueError(f"Not a public source path: {name}")
     if any(part.startswith((".development", ".env", "__pycache__")) for part in path.parts):
         raise ValueError(f"Private/generated path: {name}")
+    if path.name.lower().startswith(("garage-ledger", "garage-backup", "garage-quarantine", "garage-export", "garage-import", "store.json")):
+        raise ValueError(f"Private gameplay sidecar file: {name}")
+    if path.parts[0] == "gameplay" and name not in GAMEPLAY:
+        raise ValueError(f"Not an original gameplay module: {name}")
     if path.suffix.lower() in {".db", ".sqlite", ".sqlite3", ".zip", ".bundle", ".pyc", ".log"} or ".sqlite" in path.name.lower():
         raise ValueError(f"Data/archive file: {name}")
     if mode not in {"100644", "100755"}:
