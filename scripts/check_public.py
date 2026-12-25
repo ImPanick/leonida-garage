@@ -7,12 +7,18 @@ import re
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = {".gitignore", ".gitattributes", ".githooks/pre-commit", ".github/workflows/ci.yml", "README.md", "LICENSE", "pyproject.toml", "requirements-ci.txt", "requirements-browser.txt"}
+FILES = {".gitignore", ".gitattributes", ".githooks/pre-commit", ".github/workflows/ci.yml", "README.md", "LICENSE", "NOTICE.md", "pyproject.toml", "requirements-ci.txt", "requirements-browser.txt"}
 ASSETS = {"assets/" + name for name in ("banner.svg", "status-experimental.svg", "status-ci.svg", "status-runtime.svg", "status-sdk.svg")}
 FILES |= ASSETS
 DIRECTORIES = {"leonida_garage", "docs", "tests", "scripts", "gameplay"}
 GAMEPLAY = {"gameplay/leonida-garage/" + name for name in ("main.lua", "core.lua", "schema.lua", "codec.lua", "vicehook.lua", "manifest.ini")}
 PRIVATE_MARKER = b"PRIVATE_DEVELOPMENT_" + b"DOCUMENT"
+FORBIDDEN_SUFFIXES = {
+    ".db", ".sqlite", ".sqlite3", ".zip", ".bundle", ".pyc", ".log", ".whl", ".tar", ".gz", ".7z", ".rar",
+    ".exe", ".dll", ".asi", ".so", ".dylib", ".a", ".lib", ".pdb", ".obj", ".o", ".luac",
+    ".rpf", ".rsc", ".ytd", ".ydr", ".yft", ".ymap", ".ysc", ".xex", ".xvc", ".iso", ".img", ".pak", ".dat", ".bin",
+}
+TEXT_SUFFIXES = {"leonida_garage": {".py", ".html", ".js", ".css"}, "docs": {".md"}, "tests": {".py", ".lua"}, "scripts": {".py"}}
 
 
 def validate_svg(name, data):
@@ -43,21 +49,29 @@ def validate_svg(name, data):
 
 def validate(name: str, data: bytes, mode: str = "100644") -> None:
     path = PurePosixPath(name)
-    if (path.is_absolute() or ".." in path.parts or "\\" in name
+    if (not name or path.as_posix() != name or path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name
             or not (name in FILES or path.parts[0] in DIRECTORIES)):
         raise ValueError(f"Not a public source path: {name}")
     if any(part.startswith((".development", ".env", "__pycache__")) for part in path.parts):
         raise ValueError(f"Private/generated path: {name}")
+    if name not in FILES and any(part.startswith(".") for part in path.parts):
+        raise ValueError(f"Unapproved hidden source path: {name}")
     if path.name.lower().startswith(("garage-ledger", "garage-backup", "garage-quarantine", "garage-preupgrade", "garage-export", "garage-import", "store.json")):
         raise ValueError(f"Private gameplay sidecar file: {name}")
     if path.parts[0] == "gameplay" and name not in GAMEPLAY:
         raise ValueError(f"Not an original gameplay module: {name}")
-    if path.suffix.lower() in {".db", ".sqlite", ".sqlite3", ".zip", ".bundle", ".pyc", ".log"} or ".sqlite" in path.name.lower():
-        raise ValueError(f"Data/archive file: {name}")
+    if path.suffix.lower() in FORBIDDEN_SUFFIXES or ".sqlite" in path.name.lower():
+        raise ValueError(f"Unapproved data/archive/native binary: {name}")
+    if path.parts[0] in TEXT_SUFFIXES and path.suffix not in TEXT_SUFFIXES[path.parts[0]]:
+        raise ValueError(f"Unapproved source file class: {name}")
+    if path.name.lower() in {"natives.h", "native_table.inc", "natives.lua", "luanatives.h", "native_table_full.json"}:
+        raise ValueError(f"Unapproved generated SDK/NativeDB material: {name}")
     if mode not in {"100644", "100755"}:
         raise ValueError(f"Symlink or unsupported file mode: {name}")
     if PRIVATE_MARKER in data or data.startswith(b"SQLite format 3"):
         raise ValueError(f"Private document or database contents: {name}")
+    if data.startswith((b"MZ", b"\x7fELF", b"PK\x03\x04", b"\x1f\x8b", b"Rar!", b"7z\xbc\xaf\x27\x1c")):
+        raise ValueError(f"Renamed binary/archive payload: {name}")
     try:
         data.decode("utf-8")
     except UnicodeError:

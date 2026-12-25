@@ -8,10 +8,12 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from audit_packages import audit, report
 
 
 def check(wheel):
     wheel = Path(wheel).resolve(strict=True)
+    report(audit(wheel, "wheel"))
     with zipfile.ZipFile(wheel) as archive:
         if archive.testzip() is not None: raise ValueError('Wheel CRC check failed')
         for name in archive.namelist():

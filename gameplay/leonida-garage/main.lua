@@ -1,4 +1,4 @@
--- Leonida Garage 0.4.0. Original MIT code, ImPanick.
+-- Leonida Garage 0.4.1. Original MIT code, ImPanick.
 if type(vh) ~= "table" or type(vh.page) ~= "function" or type(vh.read_file) ~= "function" then
   error("Leonida Garage needs ViceHook 0.16.0 with ViceMenu pages", 0)
 end
@@ -46,7 +46,9 @@ local function show_preview(result)
 end
 refresh = function()
   main:clear(); records:clear(); detail:clear(); presets:clear(); restore_page:clear()
-  main:info("Experimental 0.4.0 | ViceHook 0.16.0 + ViceMenu")
+  main:info("Experimental 0.4.1 | ViceHook 0.16.0 + ViceMenu")
+  main:info(app.host.runtime_status().reason)
+  main:info("The request toggle is consent only. Notebook/import/export and sidecar rollback stay available.")
   main:toggle("Authorized offline use this session", app.authorized, run(function(on) app.authorize(on) end))
   if app.fault then main:info("Storage/API locked: " .. app.fault)
   elseif app.ledger.version == 1 then

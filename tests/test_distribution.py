@@ -23,6 +23,11 @@ class DistributionTests(unittest.TestCase):
                  ("docs/../outside.py", b"text", "100644"), ("docs/binary.txt", b"\xff", "100644"),
                  ("docs/history.bundle", b"bundle", "100644"), (".github/workflows/private.yml", b"private", "100644")]
         cases.append(("gameplay/another-mod/main.lua", b"print('other')", "100644"))
+        cases.extend(("docs/" + name, b"ASCII payload", "100644") for name in
+                     ("ViceHook.dll", "ViceMenu.asi", "game.exe", "pack.rpf", "car.ytd", "runtime.whl", "copied_sdk.tar.gz"))
+        cases.append(("tests/lua/natives.lua", b"-- generated SDK table", "100644"))
+        cases.extend(("docs/renamed.md", raw, "100644") for raw in (b"MZplain", b"PK\x03\x04archive", b"\x7fELFbinary"))
+        cases.append(("docs/.git/config.md", b"private local metadata", "100644"))
         for body in (b'<script/>', b'<image href="https://example.invalid/picture.png"/>', b'<path fill="url(https://example.invalid/paint)"/>'):
             cases.append(("assets/banner.svg", b'<svg xmlns="http://www.w3.org/2000/svg" role="img"><title>Original</title>' + body + b'</svg>', "100644"))
         cases.append(("assets/banner.svg", b'<?xml-stylesheet href="https://example.invalid/style.css"?><svg/>', "100644"))

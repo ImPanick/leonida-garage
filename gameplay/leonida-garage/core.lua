@@ -6,6 +6,7 @@ local function need(ok, message) if not ok then error(message, 0) end end
 local function equal(a, b) return json.encode(a) == json.encode(b) end
 local function same_context(a, b)
   return a.entity == b.entity and a.ped == b.ped and a.session == b.session and a.model == b.model
+    and a.authorization_authority == b.authorization_authority and a.authorization_generation == b.authorization_generation
 end
 local function diff(before, after)
   local left, right, remove, add = {}, {}, {}, {}
@@ -58,6 +59,7 @@ function M.new(host)
     app.backup_review = false
     app.adopt_review, app.upgrade_review = false, false
   end
+  -- User consent only; host.context/mutate independently require host authority.
   function app.authorize(on)
     app.authorized = on == true
     app.invalidate()
@@ -69,7 +71,9 @@ function M.new(host)
   end
   local function context()
     need(app.authorized, "Enable authorized offline use for this session first")
-    return host.context()
+    local ok_context, current = pcall(host.context)
+    if not ok_context then app.invalidate(); error(current, 0) end
+    return current
   end
   local function store(next)
     schema.ledger(next)
@@ -269,7 +273,7 @@ function M.new(host)
     for _, step in ipairs(steps) do
       local before_ok, current = pcall(check)
       if not before_ok then return false, false, expected, tostring(current) end
-      local did_call, result = pcall(host.mutate, step[1], current.entity, step[2])
+      local did_call, result = pcall(host.mutate, step[1], current.entity, step[2], current)
       local observed_ok, observed = pcall(context)
       if not observed_ok or not same_context(observed, anchor) then return false, false, expected, "Context became unknown after part action" end
       if not did_call or result ~= true then

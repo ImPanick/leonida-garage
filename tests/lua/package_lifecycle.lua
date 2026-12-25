@@ -17,7 +17,20 @@ g.vh.write_file = function(name, raw)
   g.files[name] = raw -- fixture checks the on-disk journal content before mutation
 end
 _G.vh = g.vh
-local app = dofile(directory .. "/main.lua")
+if arg[2] == "--shipped" then
+  local app = dofile(directory .. "/main.lua") -- exactly shipped; no mock authority seam
+  assert(not app.fault, app.fault)
+  assert(g.vh.read_file("LICENSE"):find("ImPanick", 1, true))
+  assert(g.vh.read_file("NOTICE.md"):find("CC BY 4.0", 1, true))
+  g.invoke("Leonida Garage", "Authorized offline use this session", true)
+  g.text = "Must remain gated"; g.invoke("Leonida Garage", "Capture current car")
+  g.invoke("Leonida Garage", "Export collection file")
+  assert(#app.ledger.records == 0 and #g.game_calls == 0 and #g.actions == 0)
+  g.unload()
+  print("Extracted shipped entry: installed notices, local export and native denial passed; no authority or game runtime")
+  return
+end
+local app = fixture.main(g, directory .. "/main.lua")
 assert(not app.fault, app.fault)
 if arg[2] == "--retained" then
   assert(#app.ledger.records == 1 and app.ledger.records[1].name == "Package fixture")
@@ -44,4 +57,4 @@ else
   g.invoke("Leonida Garage", "Export collection file")
   assert(json.decode(assert(g.vh.read_file("garage-export.json"))).records[1].name == "Package fixture")
 end
-print("Extracted gameplay entry: synthetic host and real filesystem passed; no game runtime")
+print("Extracted implementation entry: authored host authority and real filesystem passed; no game runtime")

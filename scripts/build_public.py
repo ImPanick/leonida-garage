@@ -7,6 +7,7 @@ import tomllib
 import zipfile
 
 from check_public import ROOT, staged_files
+from audit_packages import checked_source
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
@@ -18,6 +19,7 @@ def build(output):
     if untracked.strip():
         raise ValueError("Commit all public source files before building")
     entries = list(staged_files())  # Validate every byte before creating output.
+    checked_source({name: data for name, data, _ in entries})
     output = Path(output).absolute()
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("xb") as handle, zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as archive:

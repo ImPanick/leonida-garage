@@ -2,17 +2,27 @@
 local json = require("codec")
 local F = {}
 function F.new(files)
-  local g = {files = files or {}, pages = {}, notifications = {}, actions = {}, handlers = {}, count = 0,
+  local g = {files = files or {}, pages = {}, notifications = {}, actions = {}, game_calls = {}, handlers = {}, count = 0,
     car = {}, ped = {}, parts = {101, 102}, full = true, session = 7, ticks = 1000, speed = 0,
     online = false, dead = false, mission = false, wanted = 0, autosave = false,
     flow = {running = true, ticking = true, busy = false}, model = tonumber("F123456789ABCDEF", 16), version = "0.16.0", api = 2}
   local vh = {api = g.api}
   g.vh = vh
+  -- This is authored standalone host state, not a ViceHook API or user setting.
+  g.permission = {authorized = true, mode = "offline_story", online = false, transitioning = false, generation = 1}
+  function g.authority()
+    if g.authority_hook then return g.authority_hook() end
+    if not g.permission then return nil end
+    return {authorized = g.permission.authorized, mode = g.permission.mode, online = g.permission.online,
+      transitioning = g.permission.transitioning, generation = g.permission.generation,
+      session = g.session, authority = "authored-standalone-test-host"}
+  end
+  local function game_call(name) g.game_calls[#g.game_calls + 1] = name end
   vh.version = function() return g.version end
-  vh.session = function() return g.session end
+  vh.session = function() game_call("session"); return g.session end
   vh.ticks = function() return g.ticks end
-  vh.flow_state = function() return g.flow end
-  vh.autosave_running = function() return g.autosave end
+  vh.flow_state = function() game_call("flow_state"); return g.flow end
+  vh.autosave_running = function() game_call("autosave_running"); return g.autosave end
   vh.read_file = function(name)
     if name:match("^[a-z]+%.lua$") then
       local file = io.open("gameplay/leonida-garage/" .. name, "rb")
@@ -24,13 +34,15 @@ function F.new(files)
     if g.write_hook and g.write_hook(name, raw) == false then return end
     g.files[name] = raw
   end
-  vh.model_key = function(car) assert(car == g.car, "wrong fixture entity"); return g.model end
+  vh.model_key = function(car) game_call("model_key"); assert(car == g.car, "wrong fixture entity"); return g.model end
   vh.vehicle_parts = function(car)
+    game_call("vehicle_parts")
     assert(car == g.car, "wrong fixture entity")
     local out = {}; for _, id in ipairs(g.parts) do out[#out + 1] = id end
     return out, g.full
   end
   local function mutate(kind, car, id)
+    game_call(kind .. "_part")
     assert(car == g.car and math.type(id) == "integer", "wrong fixture part argument")
     local ledger = json.decode(assert(g.files["garage-ledger.json"]))
     assert(ledger.pending ~= false, "native mutation without on-disk pending journal")
@@ -59,6 +71,7 @@ function F.new(files)
     ["ENTITY::GET_ENTITY_SPEED"] = 1,
   }
   vh.native = function(name, ...)
+    game_call(name)
     assert(signatures[name] == select("#", ...), "undocumented fixture signature: " .. name)
     if g.native_hook then
       local override, value = g.native_hook(name, ...)
@@ -104,5 +117,21 @@ function F.new(files)
     return string.format("00000000-0000-4000-8000-%012x", g.count)
   end
   return g
+end
+function F.host(g)
+  local host = require("vicehook").new(g.vh, g.authority)
+  host.id = g.id
+  return host
+end
+function F.main(g, path)
+  -- Execute the unchanged real entry point with an explicitly synthetic host
+  -- authority injected at the adapter seam. The shipped main never does this.
+  local original = require("vicehook")
+  local env = setmetatable({vh = g.vh, require = function(name)
+    if name == "vicehook" then return {new = function(vh) assert(vh == g.vh); return original.new(vh, g.authority) end} end
+    return require(name)
+  end}, {__index = _G})
+  local file = assert(io.open(path or "gameplay/leonida-garage/main.lua", "rb")); local raw = file:read("a"); file:close()
+  return assert(load(raw, "@" .. (path or "main.lua"), "t", env))()
 end
 return F

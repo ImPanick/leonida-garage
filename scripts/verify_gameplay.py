@@ -11,11 +11,14 @@ import zipfile
 from build_gameplay import MEMBERS, VERSION
 from check_public import ASSETS, ROOT, validate
 from audit_history import check_secrets
+from audit_packages import audit, gameplay_paths, checked_source, report
 
 
 def verify(path):
     lua = os.environ.get("GARAGE_LUA")
     if not lua: raise ValueError("Set GARAGE_LUA to Lua 5.4.7; gameplay tests cannot be inferred")
+    report(audit(path, "gameplay"))
+    paths = gameplay_paths(checked_source())
     prefix = f"leonida-garage-{VERSION}-gameplay/"
     with zipfile.ZipFile(path) as archive:
         if archive.testzip() is not None: raise ValueError("Gameplay ZIP CRC failed")
@@ -25,8 +28,8 @@ def verify(path):
             relative = item.filename.removeprefix(prefix)
             if relative in seen or PurePosixPath(relative).is_absolute() or ".." in PurePosixPath(relative).parts:
                 raise ValueError("Duplicate or unsafe package path")
-            source = "gameplay/" + relative.removeprefix("scripts/") if relative.startswith("scripts/") else relative
-            if not (relative in {"README.md", "LICENSE"} | ASSETS or relative.startswith("docs/") or relative in {"scripts/leonida-garage/" + name for name in MEMBERS}):
+            source = paths.get(relative)
+            if source is None:
                 raise ValueError("Unexpected package member")
             raw = archive.read(item)
             validate(source, raw, format(item.external_attr >> 16, "o")); check_secrets(source, raw)
@@ -37,11 +40,12 @@ def verify(path):
         with tempfile.TemporaryDirectory(prefix="garage-mod-lifecycle-") as directory:
             root = Path(directory); archive.extractall(root)
             mod = root / prefix / "scripts/leonida-garage"
+            subprocess.run([lua, "tests/lua/package_lifecycle.lua", str(mod), "--shipped"], cwd=ROOT, check=True, timeout=30)
             subprocess.run([lua, "tests/lua/package_lifecycle.lua", str(mod)], cwd=ROOT, check=True, timeout=30)
             data = {p.name: p.read_bytes() for p in mod.glob("*.json")}
             if "garage-ledger.json" not in data or "garage-export.json" not in data: raise ValueError("Entry point did not persist/export")
             # Updating only owned code retains personal files exactly.
-            for name in MEMBERS:
+            for name in MEMBERS | {"LICENSE", "NOTICE.md"}:
                 (mod / name).write_bytes(archive.read(prefix + "scripts/leonida-garage/" + name))
             subprocess.run([lua, "tests/lua/package_lifecycle.lua", str(mod), "--retained"], cwd=ROOT, check=True, timeout=30)
             if any((mod / name).read_bytes() != raw for name, raw in data.items()): raise ValueError("Update changed personal data")

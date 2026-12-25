@@ -11,9 +11,11 @@ import zipfile
 
 from check_public import ROOT, validate
 from audit_history import check_secrets
+from audit_packages import audit, report
 
 
 def verify(path):
+    report(audit(path, "source"))
     version=tomllib.loads((ROOT/'pyproject.toml').read_text())['project']['version']
     prefix=f'leonida-garage-{version}/'
     with zipfile.ZipFile(path) as archive:

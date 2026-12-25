@@ -2,7 +2,7 @@
 local schema = require("schema")
 local M = {}
 local function require_true(ok, message) if not ok then error(message, 0) end end
-function M.new(vh)
+function M.new(vh, authority)
   local host = {}
   function host.ready()
     require_true(type(vh) == "table" and type(vh.version) == "function" and vh.version() == "0.16.0", "Requires ViceHook 0.16.0")
@@ -20,15 +20,41 @@ function M.new(vh)
   function host.tick() return schema.integer(vh.ticks(), 0, 9007199254740991) end
   function host.read(name) return vh.read_file(name) end
   function host.write(name, text) vh.write_file(name, text) end
-  local function native(name, ...) return vh.native(name, ...) end
+  -- Internal host boundary. main.lua supplies no authority: the reviewed public
+  -- SDK has no pre-native offline-story authorization signal. No setting, JSON
+  -- declaration or user confirmation can enable this. Authored tests inject a
+  -- separate mock host, never a fabricated vh.* API or a claim about game support.
+  function host.runtime_status()
+    return {supported = type(authority) == "function", reason = authority == nil and "Documented host offline-story authorization is unavailable; current-car calls are gated" or "Internal host authority must be rechecked for each operation"}
+  end
+  local function authorize(expected)
+    require_true(type(authority) == "function", host.runtime_status().reason)
+    local p = authority()
+    require_true(type(p) == "table" and p.authorized == true and p.mode == "offline_story" and p.online == false and p.transitioning == false,
+      "Host has not authorized offline single-player story mode")
+    require_true(type(p.authority) == "string" and #p.authority > 0 and math.type(p.session) == "integer" and p.session >= 0 and math.type(p.generation) == "integer" and p.generation >= 0,
+      "Host authorization identity/capability is unknown")
+    if expected then
+      require_true(p.authority == expected.authority and p.session == expected.session and p.generation == expected.generation,
+        "Host authorization/session changed")
+    end
+    return {authority = p.authority, session = p.session, generation = p.generation}
+  end
   function host.context()
     host.ready()
-    -- All guards require positive typed results. Upstream IS_PLAYER_ONLINE is inferred;
-    -- this gate is experimental and still requires authorized offline opt-in in core.
+    local permission = authorize()
+    local function call(name, ...)
+      authorize(permission)
+      return vh[name](...)
+    end
+    local function native(name, ...) return call("native", name, ...) end
+    local session = call("session")
+    require_true(session == permission.session, "Host/SDK session identity differs")
+    -- This inferred native is a secondary refusal check, never authorization.
     require_true(native("PLAYER::IS_PLAYER_ONLINE") == false, "Offline context is not established")
-    local flow = vh.flow_state()
+    local flow = call("flow_state")
     require_true(type(flow) == "table" and flow.running == true and flow.ticking == true and flow.busy == false, "Free-roam flow unavailable or busy")
-    require_true(vh.autosave_running() == false, "Autosave state unavailable or active")
+    require_true(call("autosave_running") == false, "Autosave state unavailable or active")
     local ped = native("PLAYER::PLAYER_PED_ID")
     require_true(ped ~= nil and native("ENTITY::DOES_ENTITY_EXIST", ped) == true, "Player unavailable")
     require_true(native("ENTITY::IS_ENTITY_DEAD", ped) == false, "Player is dead or unknown")
@@ -40,9 +66,9 @@ function M.new(vh)
     require_true(native("ENTITY::IS_ENTITY_A_MISSION_ENTITY", car) == false, "Mission/protected vehicle is blocked")
     local speed = native("ENTITY::GET_ENTITY_SPEED", car)
     require_true(type(speed) == "number" and speed == speed and speed >= 0 and speed <= 0.2, "Stop the vehicle first")
-    local model = vh.model_key(car)
+    local model = call("model_key", car)
     require_true(math.type(model) == "integer" and model ~= 0, "Unknown model key")
-    local parts, full = vh.vehicle_parts(car)
+    local parts, full = call("vehicle_parts", car)
     require_true(full == true, "A complete part list is required on this game build")
     schema.list(parts, schema.PARTS)
     local normalized = {}
@@ -51,11 +77,15 @@ function M.new(vh)
       normalized[#normalized + 1] = string.format("0x%08X", part)
     end
     table.sort(normalized); schema.parts(normalized)
-    local session = vh.session()
-    require_true(math.type(session) == "integer", "Session identity unavailable")
-    return {entity = car, ped = ped, session = session, model = string.format("0x%016X", model), parts = normalized}
+    require_true(call("session") == session, "Session changed while inspecting current car")
+    authorize(permission)
+    return {entity = car, ped = ped, session = session, model = string.format("0x%016X", model), parts = normalized,
+      authorization_authority = permission.authority, authorization_generation = permission.generation}
   end
-  function host.mutate(kind, car, part)
+  function host.mutate(kind, car, part, context)
+    require_true(type(context) == "table", "Reviewed host authorization context is required")
+    authorize({authority = context.authorization_authority, session = context.session, generation = context.authorization_generation})
+    require_true(car ~= nil and car == context.entity, "Mutation must use the reviewed current entity")
     schema.part(part)
     local id = tonumber(part:sub(3), 16)
     if kind == "remove" then return vh.remove_part(car, id) end

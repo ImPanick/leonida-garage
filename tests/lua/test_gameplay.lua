@@ -16,7 +16,7 @@ local function test(name, fn)
 end
 local function new(g)
   g = g or fixture.new()
-  local host = boundary.new(g.vh); host.id = g.id
+  local host = fixture.host(g); host.id = g.id
   local app = core.new(host)
   assert(not app.fault, app.fault)
   app.authorize(true)
@@ -56,7 +56,7 @@ test("capture persists independent local identity, full64 models and uint32 part
   assert(not reloaded.binding and not reloaded.undo and #g.actions == 0)
 end)
 test("no automatic authorization across reloads", function()
-  local g = fixture.new(); local app = core.new(boundary.new(g.vh))
+  local g = fixture.new(); local app = core.new(fixture.host(g))
   denied(function() app.capture("Car") end, "authorized offline")
   assert(#g.actions == 0)
 end)
@@ -208,7 +208,7 @@ end)
 test("corrupt ledger blocks initialization and explicit backup restore retains original", function()
   local app, g, id = setup(); local corrupted = "not json"
   g.files[core.PRIMARY] = corrupted
-  local locked = core.new(boundary.new(g.vh)); assert(locked.fault and not locked.ledger)
+  local locked = core.new(fixture.host(g)); assert(locked.fault and not locked.ledger)
   local preview = locked.preview_backup(); assert(preview.records == 1)
   local message = locked.restore_backup(); assert(message:find("Backup restored", 1, true))
   assert(not locked.authorized and not locked.fault)
@@ -220,7 +220,7 @@ test("corrupt ledger blocks initialization and explicit backup restore retains o
 end)
 test("missing ledger with existing backup requires explicit recovery", function()
   local app, g = setup(); g.files[core.PRIMARY] = nil
-  local other = core.new(boundary.new(g.vh)); assert(other.fault and g.files[core.PRIMARY] == nil)
+  local other = core.new(fixture.host(g)); assert(other.fault and g.files[core.PRIMARY] == nil)
   other.preview_backup(); other.restore_backup(); assert(other.ledger)
 end)
 test("backup recovery refuses a changed snapshot or current ledger after preview", function()
@@ -262,7 +262,7 @@ test("schema rejects unknown fields, sparse lists, duplicate UUIDs and excessive
 end)
 test("real main entry menus capture, bind, preset, preview, apply, undo and export", function()
   local g = fixture.new(); _G.vh = g.vh
-  local app = dofile("gameplay/leonida-garage/main.lua")
+  local app = fixture.main(g)
   g.invoke("Leonida Garage", "Authorized offline use this session", true)
   g.text = "Fixture roadster"; g.invoke("Leonida Garage", "Capture current car")
   assert(#app.ledger.records == 1)
@@ -287,7 +287,7 @@ test("real main entry menus capture, bind, preset, preview, apply, undo and expo
   g.unload(); assert(not app.authorized and not app.binding)
 end)
 test("real main import review changes definitions without native actions", function()
-  local g = fixture.new(); _G.vh = g.vh; local app = dofile("gameplay/leonida-garage/main.lua")
+  local g = fixture.new(); _G.vh = g.vh; local app = fixture.main(g)
   g.invoke("Leonida Garage", "Authorized offline use this session", true)
   g.text = "Fixture"; g.invoke("Leonida Garage", "Capture current car")
   local incoming = json.decode(app.export()); incoming.records[1].notes = "reviewed"
@@ -323,7 +323,9 @@ test("main and modules run inside the documented restricted Lua globals", functi
     if cache[name] then return cache[name] end
     local file = assert(io.open("gameplay/leonida-garage/" .. name .. ".lua", "rb"))
     local raw = file:read("a"); file:close()
-    cache[name] = assert(load(raw, name, "t", env))(name); return cache[name]
+    cache[name] = assert(load(raw, name, "t", env))(name)
+    if name == "vicehook" then local original = cache[name]; cache[name] = {new = function(vh) return original.new(vh, g.authority) end} end
+    return cache[name]
   end
   local file = assert(io.open("gameplay/leonida-garage/main.lua", "rb")); local raw = file:read("a"); file:close()
   local app = assert(load(raw, "main", "t", env))()
@@ -493,21 +495,21 @@ end)
 test("unknown or logically inconsistent restore ledgers lock without resetting data", function()
   local app, g = setup(); local value = json.copy(app.ledger)
   value.version = 99; local raw = json.encode(value); g.files[core.PRIMARY] = raw
-  local locked = core.new(boundary.new(g.vh)); assert(locked.fault and g.files[core.PRIMARY] == raw)
+  local locked = core.new(fixture.host(g)); assert(locked.fault and g.files[core.PRIMARY] == raw)
   value = json.copy(app.ledger); value.profiles[1].record_id = g.id(); raw = json.encode(value); g.files[core.PRIMARY] = raw
-  locked = core.new(boundary.new(g.vh)); assert(locked.fault and g.files[core.PRIMARY] == raw)
+  locked = core.new(fixture.host(g)); assert(locked.fault and g.files[core.PRIMARY] == raw)
 end)
 test("restoring an older v1 backup requires explicit upgrade again", function()
   local app, g = setup(); local raw = legacy(g, app)
   g.files[core.BACKUP], g.files[core.PRIMARY] = raw, "corrupt"
-  local locked = core.new(boundary.new(g.vh)); assert(locked.fault)
+  local locked = core.new(fixture.host(g)); assert(locked.fault)
   locked.preview_backup(); locked.restore_backup(); assert(locked.ledger.version == 1)
   denied(function() locked.capture("Blocked") end, "upgrade")
   locked.preview_upgrade(); locked.confirm_upgrade(); assert(locked.ledger.version == 2 and #g.actions == 0)
 end)
 test("real user menu upgrades legacy data and restores a pinned baseline after reloading", function()
   local app, g, id = setup(); legacy(g, app); _G.vh = g.vh
-  local user = dofile("gameplay/leonida-garage/main.lua")
+  local user = fixture.main(g)
   g.invoke("Leonida Garage", "Export collection file")
   assert(json.decode(g.files["garage-export.json"]).records[1].id == id and user.ledger.version == 1)
   g.invoke("Leonida Garage", "Review sidecar upgrade"); g.invoke("Part change review", "Confirm sidecar upgrade")
@@ -519,11 +521,126 @@ test("real user menu upgrades legacy data and restores a pinned baseline after r
   local baseline = user.profile(id).checkpoints[1]
   g.invoke("Vehicle restore points", "Baseline: " .. baseline.name .. " " .. baseline.id:sub(-6))
   g.invoke("Part change review", "Confirm part change"); assert(#g.actions == 2)
-  local reloaded = dofile("gameplay/leonida-garage/main.lua")
+  local reloaded = fixture.main(g)
   g.invoke("Leonida Garage", "Authorized offline use this session", true)
   g.invoke("Collection", "Synthetic roadster [owned] " .. id:sub(-8)); g.invoke("Vehicle", "Bind to current car")
   g.invoke("Vehicle", "Preview undo last change"); g.invoke("Part change review", "Confirm part change")
   equal(g.parts, {102, 103}); assert(reloaded.profile(id).last_operation == false)
+end)
+test("shipped SDK adapter refuses all gameplay calls without a documented host authority", function()
+  local g = fixture.new(); local host = boundary.new(g.vh)
+  assert(not host.runtime_status().supported)
+  denied(host.context, "authorization is unavailable")
+  denied(function() host.mutate("add", g.car, "0x00000001") end, "authorization context")
+  assert(#g.game_calls == 0 and #g.actions == 0)
+end)
+local denied_modes = {
+  {"authorized", false}, {"authorized", 1}, {"authorized"}, {"mode", "online"}, {"mode", "unknown"}, {"mode"},
+  {"online", true}, {"online"}, {"transitioning", true}, {"transitioning"}, {"generation", -1}, {"generation"},
+}
+for i, scenario in ipairs(denied_modes) do
+  test("host authority negative " .. i .. " stops before any gameplay read or effect", function()
+    local g = fixture.new(); g.permission[scenario[1]] = scenario[2]
+    local app = core.new(fixture.host(g)); app.authorize(true)
+    denied(function() app.capture("Blocked") end)
+    assert(#g.game_calls == 0 and #g.actions == 0 and #app.ledger.records == 0)
+  end)
+end
+test("unknown or throwing authority is fail-closed without probing a gameplay native", function()
+  local g = fixture.new(); local host = fixture.host(g)
+  g.permission = nil; denied(host.context); assert(#g.game_calls == 0)
+  g.authority_hook = function() error("host authority lost") end
+  denied(host.context, "authority lost"); assert(#g.game_calls == 0)
+end)
+test("transition during a native read stops every subsequent host gameplay call", function()
+  local app, g = new(); local stopped_at
+  g.native_hook = function(name)
+    if name == "PLAYER::PLAYER_PED_ID" then g.permission.transitioning = true; stopped_at = #g.game_calls end
+  end
+  denied(function() app.capture("Blocked") end, "Host has not authorized")
+  assert(stopped_at and #g.game_calls == stopped_at and #g.actions == 0)
+  denied(function() app.capture("Still blocked") end)
+  assert(#g.game_calls == stopped_at)
+end)
+test("authorization generation change invalidates an in-flight read before another SDK call", function()
+  local app, g = new(); local stopped_at
+  g.native_hook = function(name)
+    if name == "PLAYER::IS_PLAYER_ONLINE" then g.permission.generation = 2; stopped_at = #g.game_calls end
+  end
+  denied(function() app.capture("Blocked") end, "authorization/session changed")
+  assert(stopped_at and #g.game_calls == stopped_at and #g.actions == 0)
+end)
+test("lost host authority after a part effect retains journal and performs no native cleanup", function()
+  local app, g, id, preset = setup(); app.preview(id, preset)
+  g.after_mutate = function() g.permission.authorized = false end
+  denied(app.confirm, "pending recovery")
+  local calls = #g.game_calls
+  assert(#g.actions == 1 and g.game_calls[calls] == "remove_part" and app.ledger.pending ~= false)
+  denied(app.preview_recovery); denied(app.confirm)
+  assert(#g.game_calls == calls and #g.actions == 1)
+  assert(json.decode(app.export()).records[1].id == id)
+  app.authorize(false); assert(#g.game_calls == calls)
+end)
+local loss_modes = {"online", "unknown", "transition", "capability_error"}
+for _, mode in ipairs(loss_modes) do
+  test("host " .. mode .. " after the first effect stops all further game reads/effects", function()
+    local app, g, id, preset = setup(); app.preview(id, preset)
+    g.after_mutate = function()
+      if mode == "online" then g.permission.mode, g.permission.online = "online", true
+      elseif mode == "unknown" then g.permission.mode = "unknown"
+      elseif mode == "transition" then g.permission.transitioning = true
+      else g.authority_hook = function() error("capability unavailable") end end
+    end
+    denied(app.confirm, "pending recovery")
+    local calls = #g.game_calls
+    assert(#g.actions == 1 and g.game_calls[calls] == "remove_part" and app.ledger.pending ~= false)
+    assert(not app.binding and not app.review)
+    denied(app.preview_recovery)
+    app.authorize(false)
+    assert(#g.game_calls == calls and #g.actions == 1)
+    assert(json.decode(g.files[core.PRIMARY]).pending ~= false and #app.profile(id).checkpoints > 0)
+  end)
+end
+test("mutation rechecks host authority immediately rather than trusting prior context", function()
+  local g = fixture.new(); local host = fixture.host(g); local current = host.context()
+  local calls = #g.game_calls; g.permission.transitioning = true
+  denied(function() host.mutate("add", g.car, "0x00000001", current) end, "Host has not authorized")
+  assert(#g.game_calls == calls and #g.actions == 0)
+end)
+test("mutation refuses an entity outside the reviewed context before any effect", function()
+  local g = fixture.new(); local host = fixture.host(g); local current = host.context()
+  local calls = #g.game_calls
+  denied(function() host.mutate("add", {}, "0x00000001", current) end, "reviewed current entity")
+  assert(#g.game_calls == calls and #g.actions == 0)
+end)
+test("lost authority invalidates an existing binding and review without further host calls", function()
+  local app, g, id, preset = setup(); app.preview(id, preset)
+  local calls = #g.game_calls
+  g.permission.online = true
+  denied(app.confirm, "Host has not authorized")
+  assert(not app.binding and not app.review and not app.recovery and #g.game_calls == calls)
+  g.permission.online = false
+  denied(function() app.preview(id, preset) end, "bind")
+  assert(#g.actions == 0)
+end)
+test("unmodified shipped main keeps notebook and rollback usable while user consent cannot enable natives", function()
+  local source = setup(); local document = source.export()
+  local g = fixture.new(); _G.vh = g.vh
+  local app = dofile("gameplay/leonida-garage/main.lua") -- deliberately no test authority injection
+  g.invoke("Leonida Garage", "Authorized offline use this session", true)
+  g.text = "Must stay blocked"; g.invoke("Leonida Garage", "Capture current car")
+  assert(#app.ledger.records == 0 and #g.game_calls == 0)
+  g.files["garage-import.json"] = document
+  g.invoke("Leonida Garage", "Preview import file"); g.invoke("Import review", "Confirm reviewed import")
+  local row = app.ledger.records[1]
+  g.invoke("Collection", row.name .. " [owned] " .. row.id:sub(-8))
+  g.text = "Portable note"; g.invoke("Vehicle", "Set short note")
+  g.invoke("Vehicle", "Preferred loadout", 2)
+  g.invoke("Vehicle", "Bind to current car")
+  g.invoke("Leonida Garage", "Export collection file")
+  assert(app.record(row.id).notes == "Portable note" and g.files["garage-export.json"])
+  app.preview_backup(); app.restore_backup(); g.unload()
+  assert(#g.game_calls == 0 and #g.actions == 0 and not app.binding)
 end)
 if arg[1] == "--emit" then
   local app = setup()

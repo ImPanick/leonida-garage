@@ -34,7 +34,7 @@ jobs:
         run: |
           python scripts/check_public.py
           python scripts/audit_history.py
-      - name: Deterministic offline CLI, HTTP, persistence and recovery tests
+      - name: Offline CLI, HTTP, recovery and package-policy regressions
         run: python -m unittest discover -s tests -v
       - name: Compile original Python modules
         run: python -m compileall -q leonida_garage
@@ -55,12 +55,12 @@ jobs:
         run: python -m pip install --disable-pip-version-check -r requirements-ci.txt
       - name: Build wheel without build-time network resolution
         run: python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
-      - name: Offline install, reinstall, uninstall and retained data
-        run: python scripts/package_smoke.py --wheel dist/leonida_garage-0.4.0-py3-none-any.whl
-      - name: Build and verify clean source archive
+      - name: Audit actual wheel inventory/notices; offline install and retained data
+        run: python scripts/package_smoke.py --wheel dist/leonida_garage-0.4.1-py3-none-any.whl
+      - name: Audit actual source inventory/notices; clean extracted lifecycle
         run: |
           python scripts/build_public.py
-          python scripts/verify_source.py --archive dist/leonida-garage-0.4.0-source.zip
+          python scripts/verify_source.py --archive dist/leonida-garage-0.4.1-source.zip
 
   gameplay:
     name: ViceHook 0.16 Lua boundary fixtures and package
@@ -76,21 +76,21 @@ jobs:
           python-version: '3.12'
       - name: Build checksum-pinned official Lua 5.4.7 outside source
         run: python scripts/bootstrap_lua.py --directory "$RUNNER_TEMP/garage-lua"
-      - name: Syntax, real Lua menu entry and cross-language CLI tests
+      - name: Syntax, shipped native denial, authored-host gameplay and real CLI tests
         shell: bash
         run: |
           export GARAGE_LUA="$RUNNER_TEMP/garage-lua/lua-5.4.7/src/lua"
           "$RUNNER_TEMP/garage-lua/lua-5.4.7/src/luac" -p gameplay/leonida-garage/*.lua
           "$GARAGE_LUA" tests/lua/test_gameplay.lua
           python -m unittest discover -s tests -v
-      - name: Clean gameplay archive and extracted Lua lifecycle
+      - name: Audit package inventories/notices; shipped and authored-host extracted entries
         shell: bash
         run: |
           export GARAGE_LUA="$RUNNER_TEMP/garage-lua/lua-5.4.7/src/lua"
           python scripts/build_gameplay.py
-          python scripts/verify_gameplay.py --archive dist/leonida-garage-0.4.0-vicehook.zip
+          python scripts/verify_gameplay.py --archive dist/leonida-garage-0.4.1-vicehook.zip
           python scripts/build_public.py
-          python scripts/verify_source.py --archive dist/leonida-garage-0.4.0-source.zip
+          python scripts/verify_source.py --archive dist/leonida-garage-0.4.1-source.zip
 
   browser:
     name: Synthetic browser workflows
