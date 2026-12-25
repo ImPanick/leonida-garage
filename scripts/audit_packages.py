@@ -140,7 +140,7 @@ def audit(path, kind, source=None):
 
 
 def report(manifest):
-    print("Package audit: " + json.dumps(manifest, sort_keys=True, separators=(",", ":")))
+    print("Package audit: " + json.dumps(manifest, sort_keys=True, separators=(",", ":")), flush=True)
 
 
 if __name__ == "__main__":
